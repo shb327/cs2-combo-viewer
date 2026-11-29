@@ -41,7 +41,7 @@ All paths inside the JSON are relative to `extracted/game/` unless noted. Every 
   or an `<img>` where the browser ignores that option (Safari and every iOS browser; checked at runtime by
   `bitmapsKeepAlpha()` in `lib/viewer/textures.ts`; see the roadmap, "Safari").
 - Float textures (the weapons' position maps) are `.exr`, loaded as is.
-- sRGB or linear is decided by the caller: base colours, grunge and AO are sRGB; normals, masks, roughness, wear are linear. Normal textures are RGB normals as VRF decodes them (x, y, z, green pointing up the image), roughness in alpha where packed. The exported models' tangent frames have their bitangent pointing down the image, so three.js reads those textures with green negated (`gameNormalScale`, `lib/materials/normal-map.ts`); the gloves' resolve negates it itself. For the compositing shaders, each texture follows the shader's own `SrgbRead` flag (`ps[name].srgb` in the shader table), the pattern being sRGB only for paint styles 6 and up. A classic glove's pattern is read as stored when it is the colour (`g_nPatternMode` 2 and 3: Case Hardened, Fade, Marble Fade), since those combos convert it from sRGB themselves (`lib/materials/glove-look.ts`).
+- sRGB or linear is decided by the caller: base colours, grunge and AO are sRGB; normals, masks, roughness, wear are linear. Normal textures are RGB normals as VRF decodes them (x, y, z, green pointing up the image), roughness in alpha where packed. The newer gloves' surface and substrate normals are the exception: the game stores two roughness values in their r and b and the normal in a and g, but VRF 20.1 decodes them like the other hemi-octahedral textures, from r and g, so the PNG's RGB is a normal of the game's (r, g), its alpha the game's b, and the game's a (half the normal) is dropped (below, `shaders/`). The exported models' tangent frames have their bitangent pointing down the image, so three.js reads those textures with green negated (`gameNormalScale`, `lib/materials/normal-map.ts`); the gloves' resolve negates it itself. For the compositing shaders, each texture follows the shader's own `SrgbRead` flag (`ps[name].srgb` in the shader table), the pattern being sRGB only for paint styles 6 and up. A classic glove's pattern is read as stored when it is the colour (`g_nPatternMode` 2 and 3: Case Hardened, Fade, Marble Fade), since those combos convert it from sRGB themselves (`lib/materials/glove-look.ts`).
 - Classic glove kits keep their material's `.vtex` paths; the viewer swaps `.vtex` for `.png`.
 
 ## `index.json`
@@ -134,7 +134,10 @@ Instr = [byteOffset, op, ...args]   // the game's parameter expressions, run by 
 - The glove compositor runs once per output mode (albedo, normal, metalness, AO) and is resolved into the material's maps (`lib/materials/glove-shared.ts`, `glove-look.ts`): where its cloth output says the glove is fabric, the material keeps a quarter of its specular and lights it with the sheen.
 - The glove compositor decodes its normal inputs hemi-octahedral, as the game stores them (from r and g; from a and g
   for the newer gloves' surface and substrate normals), but the export writes them as RGB normals: each sample is
-  re-encoded to that layout as it is read (`gloveNormalInputs` in `lib/materials/glove-look.ts`).
+  re-encoded to that layout as it is read (`gloveNormalInputs` in `lib/materials/glove-look.ts`). For the newer gloves'
+  surface and substrate normals the encoding gives back the game's r and g (their RGB is VRF's normal of those two): the
+  compositor gets r and g from it, b from the PNG's alpha (r and b are its two roughness values) and a, which the export
+  dropped, flat (128/255) (`SURFACE_NORMAL_READ`).
 
 ## `agents.json`
 

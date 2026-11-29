@@ -18,7 +18,7 @@ export function classicTextureSrgb(name: string, tableSrgb: boolean, patternMode
 /**
  * Where the glove compositor finds each normal texture's two encoded channels. The game stores its normals
  * hemi-octahedral and the compositor decodes them so: x + y - 1 and x - y from r and g, or from a and g for the newer
- * gloves' surface and substrate normals (their r and b hold other data).
+ * gloves' surface and substrate normals (their r and b hold two roughness values: SURFACE_NORMAL_READ).
  */
 export const GLOVE_NORMAL_LAYOUT: Record<string, 'xy' | 'wy'> = {
   g_tNormal: 'xy', g_tDetailNormal: 'xy', g_tDamageNormal: 'xy', g_tSurfaceNormal: 'wy', g_tSubstrateNormal: 'wy',
@@ -36,13 +36,29 @@ export const HEMI_OCT_STEPS: [string, string][] = [
   ['e1', '(x + y) / l * 0.5 + 0.50196078'], ['e2', '(x - y) / l * 0.5 + 0.50196078'],
 ]
 
+/**
+ * The newer gloves' surface and substrate normals as the compositor reads them (r, g, b, a), from an exported texel
+ * (r, g, b, a) and HEMI_OCT_STEPS' e1 and e2. The game stores them with two roughness values in r and b (the
+ * compositor's anisotropic roughness) and the normal in a and g. The export (VRF 20.1) decodes them like the other
+ * hemi-octahedral textures, from r and g: an RGB normal of (r, g), b moved to alpha, a dropped. So r and g come back
+ * through the encoding (e1, e2), b is the alpha, and a, half the normal, isn't in the file: it is read flat (128/255,
+ * the game's zero), not as the roughness that came back in its place (which leaned the textiles' normals, suede's by
+ * about 66°).
+ */
+export const SURFACE_NORMAL_READ: [string, string, string, string] = ['e1', 'e2', 'a', '0.50196078']
+
 const HEMI_OCT_GLSL = `vec2 hemiOct(vec3 c) {
   float r = c.r, g = c.g, b = c.b;
 ${HEMI_OCT_STEPS.map(([name, expr]) => `  float ${name} = ${expr};`).join('\n')}
   return vec2(e1, e2);
 }
 vec4 normalXY(vec4 t) { return vec4(hemiOct(t.rgb), t.ba); }
-vec4 normalWY(vec4 t) { vec2 e = hemiOct(t.rgb); return vec4(t.r, e.y, t.b, e.x); }
+vec4 normalWY(vec4 t) {
+  float a = t.a;
+  vec2 e = hemiOct(t.rgb);
+  float e1 = e.x, e2 = e.y;
+  return vec4(${SURFACE_NORMAL_READ.join(', ')});
+}
 `
 
 /**

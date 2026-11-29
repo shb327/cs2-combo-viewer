@@ -918,9 +918,45 @@ Found, not changed:
   normal maps (Paracord, Classic, Flip, Nomad, Huntsman, Ursus; the others use a flat default) and the arms (checked on
   Ricksaw's arm and default gloves). The stickers' code already negates y for this reason. Fixed on its own branch (Knife and arm relief, above).
 - **The newer gloves' roughness.** In the game their surface and substrate normals also carry two roughness values (r
-  and b, which the compositor reads as roughness); the export wrote the normal's x and z there, so the compositor takes
-  those as roughness. The PNG's alpha looks like roughness (Plum Quill's leather is more matte and closer to the game's
-  read from it), but what VRF writes there isn't checked.
+  and b, which the compositor reads as roughness); the compositor took the export's normal x and z there. Fixed on its
+  own branch (Glove roughness, below).
+
+## Glove roughness (branch `fix-glove-roughness`)
+
+The newer gloves' (`gloves/paints/volatile_02/`) leather, silk, suede and plastic read the wrong roughness, and their
+textile normals leaned. Viewer code only, no asset changed.
+
+- **What the game stores.** The compositor (combo 7, and 3) decodes each surface and substrate normal from a and g
+  (`(w + y) - 1.00392`, `w - y`) and takes r and b (`.xz`) as two roughness values, which it writes to its normal
+  output's z and alpha (the material's roughness; the second is the anisotropic one). The textures' own averages (vtex
+  Reflectivity, `texture_average.json`) agree: g and a at 0.50 on all 44 textile normals, r and b from 0.23 (brass,
+  glossy plastic) to 0.9 and more (suede, ponte); copies of one textile differ only in r and b.
+- **What the export holds.** VRF 20.1 marks these textures (`Mip HemiOctAnisoRoughness`) with the same codec as the
+  other hemi-octahedral ones and decodes them from r and g: the PNG's RGB is a normal of the game's (r, g), its alpha
+  the game's b, and the game's a is overwritten. Inverting VRF's decode gives back r (brass 0.238 against the game's
+  0.240, leather top grain 0.445 against 0.452, silk 0.886 against 0.889) and g (0.50); the alpha holds b (brass 0.239,
+  silk 0.469 against 0.472). Half the normal (a) is in no file.
+- **What the viewer passed (fixed).** Since `fix-glove-relief` every normal sample is re-encoded for the compositor,
+  which gave back the game's r and g but put them in the wrong places: r (roughness) in a, the normal's half, and the
+  PNG's normal x and z in r and b, as roughness. Brass and glossy plastic read 0.28 and 0.89 instead of 0.24; suede and
+  silk too glossy; and the roughness in a leaned the textiles' normals by 3° to 84° (suede about 66°). The compositor
+  now gets r and g from the encoding, b from the alpha, and a flat (`SURFACE_NORMAL_READ`, `lib/materials/glove-look.ts`).
+- **Classic gloves aren't affected.** Their combos (0 and 2) read only x and y of every normal (the glove model's,
+  detail, damage), as does combo 7 of the glove model's own normal.
+
+**Checks.** All 94 glove finishes captured through `/combo?capture=1` before and after (Karambit | Doppler (Ruby), seed
+1, float 0.15 or the kit's nearest): the 22 newer finishes change, on the gloves only (11 to 13% of the frame; 1.3% by
+more than 8 levels on Pillow Punchers to 8.4% on Sunburst); the 72 classic ones and knives alone (`view=orbit`: Karambit
+| Doppler (Ruby), M9 Bayonet | Case Hardened, Flip, Classic) are byte-identical, as is a second capture of the same
+build. Plum Quill's leather is more even and less glossy, Sunburst's plastic glossier, Wave Chaser's silk less washed
+out. Combo Skin's screenshots of the newer gloves need redrawing: the worker's `RENDER_REVISION` is 6.
+
+Left:
+
+- **The lost half of the textile normals.** The game's a channel of the surface and substrate normals is in no
+  exported file, so their relief keeps only its g half (one diagonal). Exporting these textures undecoded (their codec
+  is in the vtex's edit info) would give the compositor all four channels as the game stores them; that needs a new
+  asset release and the viewer reading those textures as they are.
 
 ## Safari (branch `safari-fix`)
 
