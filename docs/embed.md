@@ -300,6 +300,10 @@ The assets themselves come from `https://assets.combo.skin`, whose CORS rules al
   each combo's GPU memory is freed when the next is drawn. Files shared between combos (the weapon grunge and wear, a
   glove model's textiles, an agent's arms) come from the browser's cache.
 - **Offscreen**: the embed stops drawing while the iframe is scrolled out of view.
+- **Drawing scale**: the view draws at the screen's pixel ratio, at most 2. While frames are slow (under about 29 fps)
+  it tries fewer pixels, and keeps them only while that makes frames faster (a GPU that can't keep up); when frames
+  stay as slow at a lower scale (the browser or the page around the view sets the pace), it goes back to the full
+  scale. With `capture=1` it always draws at 1.
 - **Narrow views**: in first person the camera keeps 16:9's horizontal angle on views narrower than 16:9 (a phone held
   upright): the hands and knife keep their size across the view's width and more shows above and below them. Wider
   views keep the vertical angle. The map's background covers the view (`object-fit: cover`), so on a tall view it is
@@ -371,6 +375,9 @@ seconds more, for its shader compile. Show progress from `cs3d:progress`, and ke
 (`?viewer=<origin>`, default `http://127.0.0.1:5321`), switches between four combos (the reference, Big Swell, a vanilla
 Butterfly Knife, Bloody Darryl The Strapped), sends every command and logs every message (`window.hostLog`).
 `?noref=1` sends `Referrer-Policy: no-referrer`; `?start=message` sends the combo by message instead of the URL.
+
+In the dev server, or a build made with `VITE_SCALE_READOUT=1`, `debug=1` also shows a readout over the view: the
+drawing scale measured from the canvas, the screen's pixel ratio, the frame rate, and each change of scale.
 
 Version 2 in the test host: the protocol version and features from `cs3d:ready`; a map and an agent list filled from
 it (a choice loads the combo again by message with it); an unknown map and an unknown agent (both `kept`); the swings
