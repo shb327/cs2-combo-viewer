@@ -1159,6 +1159,41 @@ parts A and B are merged and deployed (then the clips only play with `input=game
 part B's viewer lists `attack` but `actions` has no swings (the old release has no clips). The screenshot worker's
 build is pinned to its release and isn't affected either way.
 
+## Live look (branch `live-look`)
+
+Status: **done, in review**. Combo Skin's playground (its spec 033) changes each item's float and seed with a slider;
+through `cs3d:load` each change rebuilt the item, uploaded every texture again and made a new knife composite: about
+0.4 s on a fast Mac, 1 to 1.8 s with the CPU throttled 6×, with the frame frozen and thawed. The contract is
+[embed.md](embed.md) ("Live look").
+
+- [x] `cs3d:setLook { id, look }` (any of `knife_float`, `knife_seed`, `gloves_float`, `gloves_seed`) and
+  `cs3d:lookDrawn { id, combo, ms }`; feature `look`. The checks are `look.ts` (no imports but types, so
+  `test/embed-look.test.mjs` runs it in Node), then `resolveCombo` on the combo with the look.
+- [x] Per item: `SkinViewer.setWeaponLook` (the knife's composite drawn once, through `WeaponFinish.setLook`) and
+  `setGloveLook` (the gloves and the viewmodel). `setFloat`, `setSeed` and `setViewmodel` each redraw both items,
+  which made every knife change pay for the gloves' composites (about 40 ms of GPU a frame on the Mac).
+- [x] `ComboRunner.setLook`: drawn on the next animation frame, the latest values only; superseded by a newer look or
+  any load; folded into a running load, rebuild or restore (`show` reads the look from `current`); `current` and
+  `drawn` keep the look, so a rebuild, `setView` and a `kept` restore draw it.
+- [x] Refused with `capture=1`; the load path draws exactly as before.
+- [x] The test host: each item's float slider and seed field, one `cs3d:setLook` at a time.
+
+#### Checks
+
+On a Mac (Apple silicon), production builds with the hosted assets, headless Chrome.
+
+- **Capture mode unchanged**: the reference, Bloodhound Gloves | Charred (seed 42) with the Ruby Karambit,
+  Specialist | Big Swell and the vanilla Butterfly in Crimson Kimono through `/combo?capture=1`, `main` and
+  `live-look`: byte-identical PNGs (and identical on a second run). `RENDER_REVISION` stays.
+- **Live look** (29 checks, all pass): one `lookDrawn` with the new float and no `progress`, `loaded` or frozen frame;
+  a knife change draws the knife's composite once and no glove composite, a gloves change both hands once and no
+  knife composite; ten looks in one task drawn once, only the last answered; a load right after a look supersedes
+  it; every refusal `bad-params` with `kept` and the state unchanged; a float 0.00005 past the range drawn at its
+  end; `cs3d:state` with the look and the last load's `loadId`; a lost context rebuilt with the look, one sent during
+  the rebuild included; a `setView` round trip, with a gloves float set in orbit; an unknown agent after looks kept
+  with the look on screen; a vanilla knife's knife fields refused and its gloves changed; nothing asked yet refused
+  with `kept: false`; `capture=1` refused.
+
 ## Phase 6 notes (from phase 5)
 
 - **Measure on the Mac**: cold and warm per combo, and whether Metal compiles the v2 glove's combo 7 faster.
