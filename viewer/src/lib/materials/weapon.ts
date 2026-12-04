@@ -348,6 +348,18 @@ export class WeaponFinish {
     this.composite.update(overrides)
   }
 
+  /**
+   * The float and the seed together, the composite drawn once (the embed's live look; `setFloat` and `setSeedNumber`
+   * each draw it).
+   */
+  setLook(f: number, seed: number, rolls: SeedRolls): void {
+    this.u.uWearAmount.value = f
+    this.wearAmount = f
+    this.seed = seed
+    this.setSeed(rolls)
+    this.recomposite()
+  }
+
   /** The seed itself (the game's composite rolls from it). */
   setSeedNumber(seed: number): void {
     this.seed = seed

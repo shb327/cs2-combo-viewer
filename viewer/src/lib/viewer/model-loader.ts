@@ -28,9 +28,12 @@ export function setGloveSeed(finish: GloveFinish | GloveV2Finish, seed: number):
   else finish.setSeed(valveRandom(finish.side === 'right' ? seed + 1 : seed))
 }
 
+/** A weapon's pattern rolls for a seed: the kit's roll plan, or the weapon's. */
+export const weaponSeedRolls = (item: WeaponItem, seed: number) => (item.rollPlan ? kitRolls(seed, item.rollPlan) : weaponRolls(seed))
+
 /** Rolls a weapon finish's pattern for its item (the kit's roll plan, or the weapon's). */
 export function setWeaponSeed(finish: WeaponFinish, item: WeaponItem, seed: number): void {
-  finish.setSeed(item.rollPlan ? kitRolls(seed, item.rollPlan) : weaponRolls(seed))
+  finish.setSeed(weaponSeedRolls(item, seed))
   finish.setSeedNumber(seed)
 }
 
