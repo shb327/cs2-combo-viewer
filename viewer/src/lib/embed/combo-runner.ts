@@ -5,6 +5,7 @@ import { loadCounts, onLoadProgress, resetLoadProgress } from '@/lib/load-progre
 import { SkinViewer } from '@/lib/viewer/skin-viewer'
 import { DEFAULT_LIGHTING, DEFAULT_VIEWMODEL } from '@/lib/viewer/viewer-options'
 import { comboKey, type ComboErrorCode, type ComboView, type ResolvedCombo, type ResolvedFinish } from './combo'
+import { lookChanges, sameFinishes } from './look'
 
 /** What the embed draws: a combo, in a view, on a map. */
 export interface ComboScene { combo: ResolvedCombo; view: ComboView; map: string }
@@ -65,6 +66,15 @@ export class ComboRunner {
   private stopProgress: (() => void) | null = null
   private recoverTimer = 0
   private stillFrame = 0
+  /** A load, a rebuild or a restore is running: a look goes into it (`current`) instead of being drawn on its own. */
+  private busy = false
+  /** The look waiting for the next frame (the latest of those that came in this frame) and its frame. */
+  private look: { combo: ResolvedCombo; drawn: () => void } | null = null
+  private lookFrame = 0
+  /** Counts looks: a newer one, or any load, drops an older one's `drawn`. */
+  private lookToken = 0
+  /** The combo whose float and seed the viewer has now. */
+  private applied: ResolvedCombo | null = null
   private readonly observer: IntersectionObserver | null
 
   constructor(private readonly container: HTMLElement, private readonly events: RunnerEvents, private readonly options: RunnerOptions = {}) {
@@ -96,13 +106,15 @@ export class ComboRunner {
     const token = ++this.token
     clearTimeout(this.recoverTimer)
     cancelAnimationFrame(this.stillFrame)
+    this.dropLook()
     if (fresh) this.losses = 0
     this.current = scene
+    this.busy = true
     const viewer = this.viewer ?? this.createViewer()
     if (!viewer) return
     this.followProgress(token)
     const mapOnly = fresh && !!this.drawnScene && sameButMap(this.drawnScene, scene)
-    const work = mapOnly ? this.showMap(viewer, scene.map) : this.show(viewer, scene)
+    const work = mapOnly ? this.showMap(viewer, scene.map).then(() => this.showLook(viewer, scene)) : this.show(viewer, scene)
     work
       .then(() => viewer.whenDrawn())
       .then(() => {
@@ -110,7 +122,10 @@ export class ComboRunner {
         this.endProgress()
         // Only losses in a row count: a GPU reset long after the combo loaded is rebuilt again.
         this.losses = 0
-        this.drawnScene = scene
+        this.busy = false
+        // A look that came while it loaded was drawn with it (show reads it from `current`).
+        this.drawnScene = this.lookOf(scene)
+        this.applied = this.drawnScene.combo
         this.events.loaded()
         if (this.options.capture) this.watchStill(token, viewer)
         // The game's input: the swings' clips now, so the first click plays at once.
@@ -120,6 +135,7 @@ export class ComboRunner {
         // A load that failed because the context went is the loss handler's to deal with.
         if (token !== this.token || this.isLost(viewer)) return
         this.endProgress()
+        this.busy = false
         const message = e instanceof MapError ? e.message : `The combo's files couldn't be loaded: ${e.message}`
         if (keep && this.drawnScene) {
           // The old map stayed; after a change of agent the old arms are loaded again (from the cache).
@@ -138,24 +154,94 @@ export class ComboRunner {
   /** Puts a scene back after a failed change of agent, under the page's frozen frame; then `restored`. */
   private restore(viewer: SkinViewer, scene: ComboScene): void {
     const token = ++this.token
+    this.busy = true
     this.show(viewer, scene)
       .then(() => viewer.whenDrawn())
       .then(() => {
         if (token !== this.token) return
-        this.drawnScene = scene
+        this.busy = false
+        this.drawnScene = this.lookOf(scene)
+        this.applied = this.drawnScene.combo
         this.events.restored?.()
       })
       .catch(() => {
         // Not even the old scene: the frozen frame stays; the page can load again.
-        if (token === this.token) this.drawnScene = null
+        if (token !== this.token) return
+        this.busy = false
+        this.drawnScene = null
       })
+  }
+
+  /**
+   * Changes the float and seed of the combo shown (`cs3d:setLook`; the same finishes, agent, view and map). With the
+   * combo drawn and nothing loading, the look is drawn on the next frame, each item only if its own float or seed
+   * changed, and `drawn` follows once that frame is drawn, unless a newer look or a load comes first. While a load, a
+   * rebuild or a restore runs, the look goes into it instead: that load draws it, and `drawn` is never called.
+   * @returns whether `drawn` will be called
+   */
+  setLook(combo: ResolvedCombo, drawn: () => void): boolean {
+    const current = this.current
+    this.lookToken++
+    if (!current || !sameFinishes(current.combo, combo)) return false
+    this.current = { ...current, combo }
+    if (this.busy || !this.drawnScene || !this.viewer) return false
+    this.drawnScene = { ...this.drawnScene, combo }
+    this.look = { combo, drawn }
+    if (!this.lookFrame) this.lookFrame = requestAnimationFrame(() => this.applyLook())
+    return true
+  }
+
+  /** Draws the latest look: each item whose float or seed changed, then `drawn` once a frame of it is drawn. */
+  private applyLook(): void {
+    this.lookFrame = 0
+    const look = this.look
+    const viewer = this.viewer
+    this.look = null
+    if (!look || !viewer || this.busy) return
+    const changes = this.applied ? lookChanges(this.applied, look.combo) : { knife: true, gloves: true }
+    if (changes.knife) viewer.setWeaponLook(look.combo.knife.float, look.combo.knife.seed)
+    if (changes.gloves) viewer.setGloveLook(look.combo.gloves.float, look.combo.gloves.seed)
+    this.applied = look.combo
+    const token = this.token
+    const lookToken = this.lookToken
+    viewer.whenDrawn(1).then(() => {
+      if (token === this.token && lookToken === this.lookToken && viewer === this.viewer) look.drawn()
+    })
+  }
+
+  /** After a change of map only: the look asked for meanwhile, if any, on the items already there. */
+  private showLook(viewer: SkinViewer, scene: ComboScene): void {
+    const look = this.lookOf(scene).combo
+    if (!this.applied) return
+    const changes = lookChanges(this.applied, look)
+    if (changes.knife) viewer.setWeaponLook(look.knife.float, look.knife.seed)
+    if (changes.gloves) viewer.setGloveLook(look.gloves.float, look.gloves.seed)
+    this.applied = look
+  }
+
+  /** Forgets a look still waiting for its frame (a load or an unload takes over). */
+  private dropLook(): void {
+    cancelAnimationFrame(this.lookFrame)
+    this.lookFrame = 0
+    this.look = null
+    this.lookToken++
+  }
+
+  /** The scene with the look asked for since it started (`current`, when it is the same combo), else the scene itself. */
+  private lookOf(scene: ComboScene): ComboScene {
+    const current = this.current
+    return current && current.view === scene.view && current.map === scene.map && sameFinishes(current.combo, scene.combo)
+      ? { ...scene, combo: current.combo } : scene
   }
 
   /** Clears the scene (an error is shown instead). */
   unload(): void {
     this.token++
+    this.dropLook()
+    this.busy = false
     this.endProgress()
     this.drawnScene = null
+    this.applied = null
     this.viewer?.unload()
   }
 
@@ -198,6 +284,7 @@ export class ComboRunner {
 
   dispose(): void {
     this.token++
+    this.dropLook()
     clearTimeout(this.recoverTimer)
     cancelAnimationFrame(this.stillFrame)
     this.endProgress()
@@ -213,8 +300,13 @@ export class ComboRunner {
     viewer.setViewmodel({ gloveFloat: combo.gloves.float, gloveSeed: combo.gloves.seed })
     if (view === 'fp') await viewer.loadFirstPerson(knife, gloves as GloveItem, combo.agent)
     else await viewer.load(knife)
-    viewer.setFloat(combo.knife.float)
-    viewer.setSeed(combo.knife.seed)
+    // A look that came during the build (`cs3d:setLook` while loading) is drawn with it.
+    const look = this.lookOf({ combo, view, map }).combo
+    if (look.gloves.float !== combo.gloves.float || look.gloves.seed !== combo.gloves.seed) {
+      viewer.setViewmodel({ gloveFloat: look.gloves.float, gloveSeed: look.gloves.seed })
+    }
+    viewer.setFloat(look.knife.float)
+    viewer.setSeed(look.knife.seed)
     await mapDone
   }
 
@@ -273,18 +365,22 @@ export class ComboRunner {
     e.preventDefault()
     if (viewer !== this.viewer) return
     this.token++
+    this.dropLook()
     this.endProgress()
     this.dropViewer()
     this.drawnScene = null
+    this.applied = null
     this.losses++
     if (!this.current) return
     if (this.losses > MAX_RECOVERIES) {
+      this.busy = false
       this.events.error('context-lost', 'The graphics card stopped drawing (its WebGL context was lost).', true, false)
       return
     }
+    this.busy = true
     this.events.recovering(this.losses)
-    const scene = this.current
-    this.recoverTimer = window.setTimeout(() => this.load(scene, { fresh: false }), RECOVER_DELAY_MS)
+    // The scene as it is when the rebuild starts: a look may still come meanwhile.
+    this.recoverTimer = window.setTimeout(() => { if (this.current) this.load(this.current, { fresh: false }) }, RECOVER_DELAY_MS)
   }
 
   private dropViewer(): void {

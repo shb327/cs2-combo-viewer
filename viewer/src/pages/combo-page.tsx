@@ -6,12 +6,13 @@ import { SCALE_READOUT, ScaleReadout } from '@/components/embed/scale-readout'
 import { ASSET_LAYOUT } from '@/lib/asset-layout'
 import { ASSET_BASE } from '@/lib/config'
 import { DEFAULT_AGENT, loadAgents, type AgentIndex } from '@/lib/data/agents'
-import { loadIndex, VIEWER_DATA, type CatalogIndex } from '@/lib/data/catalog'
+import { loadIndex, VANILLA, VIEWER_DATA, type CatalogIndex } from '@/lib/data/catalog'
 import {
   COMBO_FEATURES, COMBO_KEYS, COMBO_VERSION, comboFromParams, comboMaps, DEFAULT_MAP, parseMap, parseView, resolveCombo, sameItems,
   type ComboError, type ComboErrorCode, type ComboInput, type ComboMap, type ComboView, type NormalizedCombo,
 } from '@/lib/embed/combo'
 import { asComboCommand, ComboChannel, type ComboEvent, type ComboStatus } from '@/lib/embed/combo-protocol'
+import { checkLook, mergeLook, type ComboLook } from '@/lib/embed/look'
 import type { ComboRunner } from '@/lib/embed/combo-runner'
 import { takeMessages } from '@/lib/embed/early-messages'
 import { hasWebGL2 } from '@/lib/embed/webgl'
@@ -83,8 +84,8 @@ export function ComboPage() {
   const [frozen, setFrozen] = useState<{ canvas: HTMLCanvasElement; thawing: boolean } | null>(null)
   /** What was on screen when the last scene was drawn: shown again when a change of agent or map fails. */
   const drawn = useRef<Shown | null>(null)
-  const latest = useRef({ request, shown })
-  latest.current = { request, shown }
+  const latest = useRef({ request, shown, data })
+  latest.current = { request, shown, data }
 
   const thaw = () => {
     setFrozen((f) => (f ? { ...f, thawing: true } : null))
@@ -257,6 +258,33 @@ export function ComboPage() {
         case 'cs3d:loseContext':
           if (initial.debug) runner.current?.loseContext()
           break
+        case 'cs3d:setLook': {
+          // Refused: nothing changes, and the combo on screen (if any) stays.
+          const refuse = (message: string, kept = true) => post({ type: 'cs3d:error', id, code: 'bad-params', message, retryable: false, kept })
+          if (initial.capture) { refuse("cs3d:setLook isn't available with capture=1."); break }
+          if (!current || now.status === 'error') { refuse(`Nothing to change: ${current ? "the last combo couldn't be drawn" : 'no combo has been asked for'}.`, false); break }
+          const merged = mergeLook(current.input, command.look)
+          if ('code' in merged) { refuse(merged.message); break }
+          const r = runner.current
+          const { data: lists } = latest.current
+          if (lists && r) {
+            const resolved = resolveCombo(merged, lists.catalog, lists.agents)
+            if ('code' in resolved) { refuse(resolved.message); break }
+            const vanilla = checkLook(command.look as ComboLook, resolved.knife.kit === VANILLA)
+            if (vanilla) { refuse(vanilla.message); break }
+            // The request now asks for this look (a later cs3d:setView or a rebuild draws it); it isn't a new load.
+            current.input = merged
+            const combo = resolved.combo
+            setShown((s) => ({ ...s, combo }))
+            if (drawn.current) drawn.current = { ...drawn.current, combo }
+            const started = performance.now()
+            r.setLook(resolved, () => post({ type: 'cs3d:lookDrawn', id, combo, ms: Math.round(performance.now() - started) }))
+          } else {
+            // The catalog or the viewer isn't there yet: the first load draws the look (its own checks apply).
+            current.input = merged
+          }
+          break
+        }
       }
     }
     return takeMessages(onMessage)

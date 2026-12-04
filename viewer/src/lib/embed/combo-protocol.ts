@@ -14,6 +14,8 @@ export type ComboCommand =
   | { type: 'cs3d:capture'; id?: string }
   /** Testing aid, only with the page's `debug=1`: loses the WebGL context as a GPU reset would. */
   | { type: 'cs3d:loseContext'; id?: string }
+  /** Feature `look`: the float and seed of the combo shown, changed without loading it again (look.ts). */
+  | { type: 'cs3d:setLook'; id?: string; look: unknown }
 
 export type ComboStatus = 'loading' | 'loaded' | 'error'
 
@@ -33,10 +35,12 @@ export type ComboEvent =
   | { type: 'cs3d:key'; id: null; key: 'Escape' }
   /** With `capture=1`: the loaded combo's frame is final (everything loaded and drawn, the pose held). */
   | { type: 'cs3d:captureReady'; id: string | null; combo: NormalizedCombo; release: string | null }
+  /** After `cs3d:setLook`: a frame with the new look has been drawn. */
+  | { type: 'cs3d:lookDrawn'; id: string | null; combo: NormalizedCombo; ms: number }
   /** Reply to `cs3d:capture` (another name than the command's: a page that isn't framed gets its own events). */
   | { type: 'cs3d:captured'; id: string | null; png: Blob; width: number; height: number; coverage: number; combo: NormalizedCombo; release: string | null }
 
-const COMMANDS = new Set(['cs3d:load', 'cs3d:inspect', 'cs3d:attack', 'cs3d:setView', 'cs3d:getState', 'cs3d:capture', 'cs3d:loseContext'])
+const COMMANDS = new Set(['cs3d:load', 'cs3d:inspect', 'cs3d:attack', 'cs3d:setView', 'cs3d:getState', 'cs3d:capture', 'cs3d:loseContext', 'cs3d:setLook'])
 
 /** The message as a combo command, or null (not one, or from an origin not on the list: ignored). */
 export function asComboCommand(e: MessageEvent): ComboCommand | null {

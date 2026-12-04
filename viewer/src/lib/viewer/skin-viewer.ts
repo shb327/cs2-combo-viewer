@@ -6,7 +6,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import type { GloveItem, Item } from '@/lib/data/items'
 import { TextureSource } from '@/lib/viewer/textures'
-import type { WeaponItem } from '@/lib/materials/weapon'
+import type { WeaponFinish, WeaponItem } from '@/lib/materials/weapon'
 import { loadAttachments } from '@/lib/data/attachments'
 import { GAME_ROOT, VIEWER_DATA } from '@/lib/data/catalog'
 import { PatchLayer, type AgentPatch } from '@/lib/viewer/agent-patches'
@@ -21,7 +21,7 @@ import { packStickers, stickerCard } from '@/lib/materials/sticker'
 import { FixedInspect } from '@/lib/viewer/fixed-inspect'
 import { MapStage } from '@/lib/viewer/map-stage'
 import { loadAgent, poseAgent, setAgentGloves, setAgentWeapon, type AgentRig } from '@/lib/viewer/agent-view'
-import { isGlove, ModelLoader, setGloveSeed, setWeaponSeed, type LoadSink } from '@/lib/viewer/model-loader'
+import { isGlove, ModelLoader, setGloveSeed, setWeaponSeed, weaponSeedRolls, type LoadSink } from '@/lib/viewer/model-loader'
 import { WeaponAttachments } from '@/lib/viewer/weapon-attachments'
 import { AdaptiveResolution } from '@/lib/viewer/adaptive-resolution'
 import { DEFAULT_LIGHTING, DEFAULT_MAP_LIGHTING, DEFAULT_RENDER_QUALITY, DEFAULT_VIEWMODEL, STUDIO_ENVIRONMENT, type CharmOptions, type LightSource, type Lighting, type MapLighting, type RenderQuality, type SkinViewerOptions, type StickerOptions, type Viewmodel, viewmodelVerticalFov } from '@/lib/viewer/viewer-options'
@@ -650,6 +650,36 @@ export class SkinViewer {
     for (const finish of this.loaded.finishes) {
       if (isGlove(finish)) setGloveSeed(finish, item.style === 'glove' ? seed : this.viewmodel.gloveSeed ?? this.fpGlove?.seed ?? 1)
       else if (item.style !== 'glove') setWeaponSeed(finish, item, seed)
+    }
+  }
+
+  /**
+   * The weapon's float and seed, its composite drawn once; the gloves are left as they are (`setFloat` and `setSeed`
+   * set theirs again too). For the embed's live look.
+   */
+  setWeaponLook(float: number, seed: number): void {
+    this.weaponFloat = float
+    this.weaponSeed = seed
+    const item = this.item
+    if (!item || item.style === 'glove') return
+    for (const finish of this.loaded.finishes) {
+      if (!isGlove(finish)) (finish as WeaponFinish).setLook(float, seed, weaponSeedRolls(item as WeaponItem, seed))
+    }
+  }
+
+  /**
+   * The first-person gloves' float and seed (the viewmodel's), redrawn on the next frame; the weapon is left as it is
+   * (`setViewmodel` sets it again too). Outside first person they are only kept, for the next load. For the embed's
+   * live look.
+   */
+  setGloveLook(float: number, seed: number): void {
+    this.viewmodel = { ...this.viewmodel, gloveFloat: float, gloveSeed: seed }
+    if (this.agentGlove) setAgentGloves(this.loaded.finishes, this.agentGlove, this.viewmodel)
+    if (!this.firstPerson) return
+    for (const finish of this.loaded.finishes) {
+      if (!isGlove(finish)) continue
+      setGloveSeed(finish, seed)
+      finish.setFloat(float)
     }
   }
 
