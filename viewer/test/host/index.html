@@ -16,7 +16,7 @@
     #origin { font-size: 12px; color: #8a8f8a; }
     select { font: inherit; padding: 6px; border-radius: 6px; border: 1px solid #ffffff26; background: #161816; color: inherit; }
     label { display: flex; gap: 8px; align-items: center; }
-    #flash, #version { font-size: 12px; color: #8a8f8a; }
+    #flash, #version, #look-time { font-size: 12px; color: #8a8f8a; }
     #placeholder { position: absolute; inset: 0; display: grid; place-items: center; background: #1d201d; color: #8a8f8a; pointer-events: none; }
     #placeholder[hidden] { display: none; }
     #log { white-space: pre-wrap; font: 11px ui-monospace, monospace; background: #161816; padding: 8px; border-radius: 6px; flex: 1; min-height: 200px; overflow: auto; margin: 0; }
@@ -44,6 +44,13 @@
     <label><input type="checkbox" id="input-game"> input=game (reloads the iframe): click = light, right click = heavy, F = inspect, Escape is forwarded</label>
     <div id="flash"></div>
     <label><input type="checkbox" id="cover"> Cover the view with a placeholder from each load until cs3d:loaded</label>
+    <h2>Live look (feature look)</h2>
+    <label>Knife float (Doppler: 0 to 0.08) <input type="range" id="knife_float" min="0" max="0.08" step="0.001"></label>
+    <label>Knife seed <input type="number" id="knife_seed" min="0" max="1000" step="1"></label>
+    <label>Gloves float <input type="range" id="gloves_float" min="0.06" max="0.8" step="0.001"></label>
+    <label>Gloves seed <input type="number" id="gloves_seed" min="0" max="1000" step="1"></label>
+    <div id="look-time">Sent as they move, one cs3d:setLook at a time (the next once cs3d:lookDrawn comes)</div>
+    <button data-cmd="badLook">Look: an unknown field (bad-params, combo kept)</button>
     <h2>Other</h2>
     <button data-cmd="fp">View: first person</button>
     <button data-cmd="orbit">View: orbit</button>

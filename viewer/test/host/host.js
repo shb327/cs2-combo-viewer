@@ -62,7 +62,37 @@ window.addEventListener('message', (e) => {
   // A page that swaps its screenshot for the view on cs3d:loaded: the view must already show the combo.
   if (e.data?.type === 'cs3d:loaded' || e.data?.type === 'cs3d:error') placeholder.hidden = true
   if (e.data?.type === 'cs3d:key') flash(`Escape forwarded by the embed (${new Date().toLocaleTimeString()})`)
+  if (e.data?.type === 'cs3d:lookDrawn') document.getElementById('look-time').textContent = `Drawn in ${e.data.ms} ms (${e.data.id})`
+  // The look in flight is answered (or a load took over): send the latest one waiting, if any.
+  if (lookInFlight && (e.data?.id === lookInFlight || e.data?.type === 'cs3d:loaded' || e.data?.type === 'cs3d:error')) {
+    lookInFlight = null
+    flushLook()
+  }
 })
+
+/** Feature look: the float and seed sent as the controls move, one command at a time, the latest values next. */
+const LOOK_FIELDS = ['knife_float', 'knife_seed', 'gloves_float', 'gloves_seed']
+let lookInFlight = null
+let lookNext = null
+function sendLook(look) {
+  lookNext = { ...lookNext, ...look }
+  if (!lookInFlight) flushLook()
+}
+function flushLook() {
+  if (!lookNext) return
+  lookInFlight = `k${++seq}`
+  send({ type: 'cs3d:setLook', id: lookInFlight, look: lookNext })
+  lookNext = null
+}
+/** The look controls show combo i's float and seed. */
+function showLook(i) {
+  for (const key of LOOK_FIELDS) document.getElementById(key).value = String(COMBOS[i].combo[key] || 0)
+}
+for (const key of LOOK_FIELDS) {
+  document.getElementById(key).addEventListener('input', (e) => {
+    if (e.target.value !== '') sendLook({ [key]: Number(e.target.value) })
+  })
+}
 
 /** Version 2: the maps and agents the embed offers, from cs3d:ready. */
 function fillLists(ready) {
@@ -90,6 +120,7 @@ function currentCombo(i = comboIndex) {
 /** Loads combo i without reloading the iframe; returns the command's id. */
 window.loadCombo = (i, view, extra = {}) => {
   comboIndex = i
+  showLook(i)
   const id = `c${++seq}`
   send({ type: 'cs3d:load', id, combo: currentCombo(i), ...(view && { view }), ...(mapSelect.value && { map: mapSelect.value }), ...extra })
   return id
@@ -118,6 +149,7 @@ const actions = {
   badMap: () => window.loadCombo(comboIndex, undefined, { map: 'de_nowhere' }),
   badAgent: () => send({ type: 'cs3d:load', id: `c${++seq}`, combo: { ...currentCombo(), agent: 1 }, ...(mapSelect.value && { map: mapSelect.value }) }),
   lose: () => send({ type: 'cs3d:loseContext', id: `l${++seq}` }),
+  badLook: () => send({ type: 'cs3d:setLook', id: `k${++seq}`, look: { knife_paint: 38 } }),
   reload: () => {
     if (cover.checked) placeholder.hidden = false
     frame.src = embedUrl(currentCombo())
@@ -131,6 +163,7 @@ inputBox.onchange = () => actions.reload()
 mapSelect.onchange = () => actions.apply()
 agentSelect.onchange = () => actions.apply()
 const first = comboIndex
+showLook(first)
 if (query.get('start') !== 'message') frame.src = embedUrl(COMBOS[first].combo)
 else {
   // No combo in the URL: the embed waits; the page sends it (and starts the handshake) once the frame has loaded.

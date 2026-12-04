@@ -66,6 +66,7 @@ by the URL have `id: null`.
 | `cs3d:error` | `id`, `code`, `message` (a sentence to show), `retryable`, `kept` (version 2: the last drawn combo is still on screen) | The combo can't be drawn, or a command was refused (codes below) |
 | `cs3d:recovering` | `id`, `reason` (`context-lost`), `attempt` (1) | The GPU dropped the view; the embed rebuilds it and loads the combo again (`progress`, then `loaded` follow) |
 | `cs3d:state` | `id`, `status` (`loading`, `loaded`, `error`), `combo`, `view`, `map` (version 2), `release`, `loadId` (the `id` of the request shown) | Reply to `cs3d:getState` |
+| `cs3d:lookDrawn` | `id`, `combo` (the combo as now drawn, as in `cs3d:loaded`), `ms` (from the command) | Feature `look`: after `cs3d:setLook`, once a frame with the new look has been drawn (see "Live look") |
 | `cs3d:key` | `id` (null), `key` (`Escape`) | Version 2, with `input=game`: Escape was pressed in the embed (see "Input mode") |
 | `cs3d:captureReady` | `id`, `combo`, `release` | With `capture=1`: after `cs3d:loaded`, once the frame is final (see "Capturing") |
 | `cs3d:captured` | `id`, `png` (a `Blob`, `image/png`), `width`, `height` (1920, 1080), `coverage` (0 to 1: the share of the frame the 3D view drew), `combo`, `release` | Reply to `cs3d:capture` |
@@ -82,6 +83,7 @@ between after a lost GPU context. A newer request supersedes an older one: the o
 | `cs3d:attack` | `id`, `attack` (`light` or `heavy`) | Version 2: plays the knife's light swing (the game's primary attack) or heavy swing (secondary attack) from its start, in first person. An attack the knife has no animation for is ignored; any other value is `cs3d:error` `bad-params` with `kept: true` (the combo stays) |
 | `cs3d:setView` | `id`, `view` (`fp` or `orbit`) | Changes the view, reloading the combo in it |
 | `cs3d:getState` | `id` | Asks for `cs3d:state` |
+| `cs3d:setLook` | `id`, `look` (any of `knife_float`, `knife_seed`, `gloves_float`, `gloves_seed`) | Feature `look`: changes the float and seed of the combo shown without loading it again (see "Live look") |
 | `cs3d:capture` | `id` | With `capture=1` and a combo loaded: asks for `cs3d:captured`. Otherwise `cs3d:error` `bad-params` (the combo shown stays) |
 | `cs3d:loseContext` | `id` | Testing only, with `debug=1`: loses the WebGL context as a GPU reset would |
 
@@ -105,8 +107,8 @@ the studio.
 
 **`kept`** (version 2): `true` when the last drawn combo is still on screen after the error, so the page can leave
 the view up and just say what failed: a `cs3d:load` with the same knife and gloves (same finishes, floats and seeds)
-and the same view whose agent or map was refused or failed to load; a refused `cs3d:capture`. `false` otherwise: the
-view is cleared (as in version 1) or there was nothing on screen.
+and the same view whose agent or map was refused or failed to load; a refused `cs3d:capture`; a refused
+`cs3d:setLook`. `false` otherwise: the view is cleared (as in version 1) or there was nothing on screen.
 
 The `message` is plain English for people, e.g. "Unknown knife (item 9999)." or "knife_float 0.5 is outside Karambit |
 Doppler (Ruby)'s range (0 to 0.08).". With `ui=1` the embed shows it too.
@@ -117,14 +119,15 @@ Doppler (Ruby)'s range (0 to 0.08).". With `ui=1` the embed shows it too.
 
 ```js
 { type: 'cs3d:ready', version: 2, release: '3de0d6e58111', webgl2: true,
-  features: ['attack', 'map', 'agents', 'input', 'keys', 'first-frame'],
+  features: ['attack', 'map', 'agents', 'input', 'keys', 'first-frame', 'look'],
   maps: [{ id: 'de_vertigo', name: 'Vertigo' }], defaultMap: 'de_vertigo',
   agents: [4613, 4619, /* … */ 5404 /* … */], defaultAgent: 5404 }
 ```
 
 - **`features`**: each is listed only once it works. `attack`: `cs3d:attack` and `actions` in `cs3d:loaded`. `map`: the `map` parameter and field. `agents`: the `agents`
   list (and changing the agent of the combo shown, below). `input`: `input=game`. `keys`: `cs3d:key`.
-  `first-frame`: `cs3d:loaded` comes after a frame of the combo is on screen.
+  `first-frame`: `cs3d:loaded` comes after a frame of the combo is on screen. `look`: `cs3d:setLook` and
+  `cs3d:lookDrawn`.
 - **`maps`**: the maps a visitor may choose, in the order to show, each `{ id, name }`: the id is `[a-z0-9_]`, at most
   32 characters; the name plain English, at most 40. Never the studio. `defaultMap` is one of them (Vertigo).
 - **`agents`**: the item definition indexes of every built agent (63 as of release `3de0d6e58111`); `defaultAgent`
@@ -190,6 +193,38 @@ Without `input`, input is as in version 1: clicks and keys do nothing, and the o
 in place, in every mode (`capture=1` too, where `cs3d:captureReady` still follows). A page that swaps its screenshot
 for the iframe on `cs3d:loaded` never shows an empty view. While the iframe is off screen it doesn't draw, so
 `cs3d:loaded` waits until it is shown.
+
+### Live look
+
+With the feature `look`, a page changes the float and seed of the combo on screen without loading it again: no files,
+no frozen frame, no `cs3d:progress`. It is made for a slider: the change shows in the next frame.
+
+```js
+send({ type: 'cs3d:setLook', id: 'l7', look: { knife_float: 0.153, gloves_seed: 0 } })
+// → lookDrawn { id: 'l7', ms: 18, combo: { knife_float: 0.153, gloves_seed: 0, … } }
+send({ type: 'cs3d:setLook', id: 'l8', look: { knife_float: 0.9 } })   // Karambit | Fade runs 0 to 0.08
+// → error { code: 'bad-params', kept: true, message: "knife_float 0.9 is outside Karambit | Fade's range (0 to 0.08)." }
+```
+
+- **`look`** holds any of `knife_float`, `knife_seed`, `gloves_float` and `gloves_seed`, numbers or strings as in
+  `cs3d:load`; a field left out keeps its value, and a seed may be `0`. The values are checked as a `cs3d:load` of the
+  combo with them would be (a float inside the finish's range, up to 0.0001 outside drawn at the end; seeds whole from
+  0 to 1000). The items, the agent, the view and the map can't change this way: that is `cs3d:load`'s job.
+- **Refused**, with `bad-params`, nothing changed and `kept: true`: a missing or empty `look`, any other field, a value
+  out of range or not a number, a knife field on a vanilla knife, and any `cs3d:setLook` with `capture=1`. With no
+  combo asked for yet, or after a load that failed, there is nothing to change: `kept: false`.
+- **Drawn** with nothing loading: only the item whose float or seed changed is redrawn (a glove change costs the GPU
+  more than a knife change). Several commands in one frame are drawn once, with the latest value of each field. Then
+  `cs3d:lookDrawn`, once a frame with the look has been drawn (one frame: a look is in place at once, unlike a new
+  combo).
+- **Superseded**: a newer `cs3d:setLook` or a `cs3d:load` that comes before the frame is drawn takes over; the older
+  command gets no event. Send the next look once `cs3d:lookDrawn` (or an error) comes, keeping only the latest values
+  meanwhile, and the embed is never sent more than it can draw, on any device.
+- **During a load** (a `cs3d:load`, a `cs3d:setView`, a rebuild after a lost context), the look goes into that load:
+  it draws the new look, its `cs3d:loaded` echoes it, and the command gets no event of its own.
+- **What follows** keeps the look: a rebuild after a lost context, `cs3d:setView`, and the scene put back after a
+  refused agent or map (a `cs3d:load` with the current look and another agent is still "the same combo" for `kept`).
+  `cs3d:state` reports the look in `combo`; its `loadId`, and the events of a rebuild, keep the last `cs3d:load`'s id.
 
 ### Example: a window with the game's actions
 
@@ -382,8 +417,9 @@ drawing scale measured from the canvas, the screen's pixel ratio, the frame rate
 Version 2 in the test host: the protocol version and features from `cs3d:ready`; a map and an agent list filled from
 it (a choice loads the combo again by message with it); an unknown map and an unknown agent (both `kept`); the swings
 (`cs3d:attack`); `input=game` (`?input=game` or a checkbox, which reloads the iframe; Escape in the view shows a line
-when `cs3d:key` arrives); and a placeholder over the view from each load until `cs3d:loaded`, as a page that swaps its
-screenshot would.
+when `cs3d:key` arrives); a placeholder over the view from each load until `cs3d:loaded`, as a page that swaps its
+screenshot would; and each item's float slider and seed field, sent as they move with `cs3d:setLook` one at a time,
+with the last `cs3d:lookDrawn`'s time, and a look with an unknown field (`kept`).
 
 ```powershell
 cd viewer
