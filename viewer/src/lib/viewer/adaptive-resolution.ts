@@ -11,7 +11,7 @@ const STEP = 0.8
 const WINDOW = 2000
 /** How long it stays at a lower scale before trying a higher one again (ms). */
 const RETRY = 6000
-/** A lower scale helped when it cut the frame time by at least this share. */
+/** A lower scale helped when it cut the (median) frame time by at least this share. */
 const HELPED = 0.1
 /** A higher scale hurt when it made frames slow and longer by more than this share. */
 const HURT = 0.1
@@ -27,7 +27,7 @@ interface Trial { down: boolean; from: number; at: number; ms: number }
  * Frames can be slow because the GPU can't fill the pixels, or because the browser hands out animation frames at a
  * capped rate whatever the page draws (Safari: 30 fps in a frame from another site until the visitor clicks in it, and
  * in Low Power Mode). The frame time alone can't tell the two apart: a GPU that misses every other vsync also runs at
- * exactly 30 fps. So each change is a trial, judged two seconds later:
+ * exactly 30 fps. So each change is a trial, judged on the median frame time of the two seconds after it:
  * - Under ~29 fps it draws 20% fewer pixels a side (down to 0.75×). If the frames didn't get faster, the pixels weren't
  *   the cause: it goes back, and ignores that frame time from then on (until frames get clearly slower).
  * - At a lower scale, every 6 s it tries 20% more. It keeps that unless frames got slow and slower (a GPU that really
@@ -39,10 +39,9 @@ export class AdaptiveResolution {
   /** A smoothed frame time (ms), for showing the frame rate. */
   frameMs = 16
   private lastTick = 0
-  /** The window of frames being measured: when it started, and its frame times' sum and count. */
+  /** The window of frames being measured: when it started, and its frame times. */
   private windowStart = 0
-  private windowSum = 0
-  private windowCount = 0
+  private window: number[] = []
   private lastChange = 0
   private trial: Trial | null = null
   /** A frame time found not to come from the pixels (a frame-rate cap); null: none found. */
@@ -60,7 +59,7 @@ export class AdaptiveResolution {
     this.scale = 1
     this.trial = null
     this.windowStart = this.lastTick
-    this.windowSum = this.windowCount = 0
+    this.window = []
     this.capMs = null
     this.ceiling = null
   }
@@ -79,13 +78,13 @@ export class AdaptiveResolution {
       this.trial = null
       return false
     }
-    this.windowSum += dt
-    this.windowCount++
+    this.window.push(dt)
     if (time - this.windowStart < WINDOW) return false
-    // The mean frame time over the last two seconds (all of them at the scale drawn now).
-    const ms = this.windowSum / this.windowCount
+    // The median frame time over the last two seconds (all of them at the scale drawn now): a few stalls while
+    // something loads don't count, a GPU that is slow on every frame does.
+    const ms = median(this.window)
     this.windowStart = time
-    this.windowSum = this.windowCount = 0
+    this.window = []
     if (ms < FAST_MS) this.ceiling = null
 
     const trial = this.trial
@@ -123,4 +122,10 @@ export class AdaptiveResolution {
     this.trial = trial
     return true
   }
+}
+
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b)
+  const mid = sorted.length >> 1
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
 }

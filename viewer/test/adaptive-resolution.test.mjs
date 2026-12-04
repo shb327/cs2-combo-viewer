@@ -16,9 +16,10 @@ function random(seed) {
  * @param o.work the frame's cost (ms) at pixel ratio `ratio` (null: free)
  * @param o.cap the animation frame interval the browser allows (ms; a 30 fps cap is two vsyncs), or a function of time
  * @param o.miss the share of frames that miss a vsync and come one tick late
+ * @param o.stalls spans of time ({ from, to } ms) whose frames take `ms`, on every `every`-th frame
  * @returns the pixel ratio drawn over time ({ t, ratio } each frame) and the last ratio
  */
-function run({ screen = 2, work = () => 4, cap = VSYNC, miss = 0.05, seconds = 60, enabled = true, stalls = [] }) {
+function run({ screen = 2, work = () => 4, cap = VSYNC, miss = 0.05, seconds = 60, enabled = true, stalls = [], every = 1 }) {
   const auto = Math.min(screen, 2)
   const a = new AdaptiveResolution()
   const rand = random(7)
@@ -32,7 +33,7 @@ function run({ screen = 2, work = () => 4, cap = VSYNC, miss = 0.05, seconds = 6
     let dt = Math.max(1, Math.ceil(work(ratio, t) / tick - 1e-9)) * tick
     if (rand() < miss) dt += VSYNC
     const stall = stalls.find((s) => t >= s.from && t < s.to)
-    if (stall) dt = stall.ms
+    if (stall && history.length % every === 0) dt = stall.ms
     t += dt
     a.frame(t, auto, enabled)
     history.push({ t, ratio: a.ratio(auto) })
@@ -79,6 +80,13 @@ test('when the cap lifts (a click in the frame) the full scale stays', () => {
   const { history, last } = run({ work: fillBound(8), cap: (t) => (t < 20_000 ? 2 * VSYNC : VSYNC) })
   assert.equal(last, 2)
   assert.equal(shareAt(history, 2, 30_000), 1)
+})
+
+test('stalls while a combo loads don\'t make a lower scale look like it helped', () => {
+  // The page holds every frame to ~50 ms whatever the scale; the first 2 s of loading add stalls of 150 ms.
+  const stalls = [{ from: 1000, to: 3000, ms: 150 }]
+  const { history } = run({ work: () => 40, cap: VSYNC, miss: 0, stalls, every: 3 })
+  assert.equal(shareAt(history, 2, 6_000), 1)
 })
 
 test('a phone whose GPU can\'t keep up at full scale draws fewer pixels', () => {
