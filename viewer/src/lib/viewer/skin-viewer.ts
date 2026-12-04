@@ -23,6 +23,7 @@ import { MapStage } from '@/lib/viewer/map-stage'
 import { loadAgent, poseAgent, setAgentGloves, setAgentWeapon, type AgentRig } from '@/lib/viewer/agent-view'
 import { isGlove, ModelLoader, setGloveSeed, setWeaponSeed, type LoadSink } from '@/lib/viewer/model-loader'
 import { WeaponAttachments } from '@/lib/viewer/weapon-attachments'
+import { AdaptiveResolution } from '@/lib/viewer/adaptive-resolution'
 import { DEFAULT_LIGHTING, DEFAULT_MAP_LIGHTING, DEFAULT_RENDER_QUALITY, DEFAULT_VIEWMODEL, STUDIO_ENVIRONMENT, type CharmOptions, type LightSource, type Lighting, type MapLighting, type RenderQuality, type SkinViewerOptions, type StickerOptions, type Viewmodel, viewmodelVerticalFov } from '@/lib/viewer/viewer-options'
 import { cropToContent } from '@/lib/canvas'
 import { AttachmentEditor, type EditorEvents } from '@/lib/viewer/attachment-editor'
@@ -92,14 +93,10 @@ export class SkinViewer {
   private quality: RenderQuality = { ...DEFAULT_RENDER_QUALITY }
   /** The map lights' strengths (× the game's). */
   private mapLighting: MapLighting = { ...DEFAULT_MAP_LIGHTING }
-  /** The adaptive resolution's share of the 'auto' resolution (1 = full). */
-  private adaptiveScale = 1
+  /** The adaptive resolution: its share of the 'auto' resolution, from the frame times. */
+  private readonly adaptive = new AdaptiveResolution()
   /** A fixed time (ms) for the viewmodel and the idle: every frame the same pose (screenshots). Null: live. */
   private stillTime: number | null = null
-  /** Frame timing for the adaptive resolution: a smoothed frame time (ms), the last frame, and when it last changed. */
-  private frameMs = 16
-  private lastTick = 0
-  private lastAdapt = 0
   private readonly gltf = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
   private readonly holder = new THREE.Group()
   private readonly resizeObserver: ResizeObserver
@@ -897,18 +894,17 @@ export class SkinViewer {
 
   /** The pixels per CSS pixel it draws at now. */
   get pixelRatio(): number {
-    const auto = Math.min(devicePixelRatio, 2)
-    return this.quality.resolution === 'auto' ? Math.max(0.75, auto * this.adaptiveScale) : this.quality.resolution
+    return this.quality.resolution === 'auto' ? this.adaptive.ratio(Math.min(devicePixelRatio, 2)) : this.quality.resolution
   }
 
   /** The smoothed frame rate. */
   get fps(): number {
-    return Math.round(1000 / Math.max(1, this.frameMs))
+    return Math.round(1000 / Math.max(1, this.adaptive.frameMs))
   }
 
   /** Changes how finely it draws (antialiasing is fixed for the canvas: see `antialias` in the options). */
   setQuality(quality: RenderQuality): void {
-    if (quality.resolution !== this.quality.resolution || !quality.adaptive) this.adaptiveScale = 1
+    if (quality.resolution !== this.quality.resolution || !quality.adaptive) this.adaptive.reset()
     this.quality = { ...quality }
     this.map.setPostEnabled(quality.post)
     this.applyPixelRatio()
@@ -921,25 +917,10 @@ export class SkinViewer {
     this.resize()
   }
 
-  /**
-   * The adaptive resolution: under ~30 fps (smoothed, over two seconds at least) it draws 20% fewer pixels a side,
-   * down to 0.75×; over ~55 fps for a while it goes back up. Only with 'auto' resolution.
-   */
+  /** The adaptive resolution (only with 'auto' resolution): see `AdaptiveResolution`. */
   private adapt(time: number): void {
-    const dt = this.lastTick ? time - this.lastTick : 16
-    this.lastTick = time
-    // (a hidden tab or a long load stall isn't a slow frame)
-    if (dt > 250) return
-    this.frameMs += (dt - this.frameMs) * 0.05
-    if (!this.quality.adaptive || this.quality.resolution !== 'auto' || time - this.lastAdapt < 2000) return
-    const auto = Math.min(devicePixelRatio, 2)
-    if (this.frameMs > 34 && auto * this.adaptiveScale > 0.75) {
-      this.adaptiveScale = Math.max(0.75 / auto, this.adaptiveScale * 0.8)
-    } else if (this.frameMs < 18 && this.adaptiveScale < 1 && time - this.lastAdapt > 6000) {
-      this.adaptiveScale = Math.min(1, this.adaptiveScale / 0.8)
-    } else return
-    this.lastAdapt = time
-    this.applyPixelRatio()
+    const enabled = this.quality.adaptive && this.quality.resolution === 'auto'
+    if (this.adaptive.frame(time, Math.min(devicePixelRatio, 2), enabled)) this.applyPixelRatio()
   }
 
   /** Turns edit mode on (dragging the weapon's stickers and charm, told through `events`) or off (null). */

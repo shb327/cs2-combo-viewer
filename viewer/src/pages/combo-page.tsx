@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { EmbedStatus } from '@/components/embed/embed-status'
 import { FrozenFrame } from '@/components/embed/frozen-frame'
+import { SCALE_READOUT, ScaleReadout } from '@/components/embed/scale-readout'
 import { ASSET_LAYOUT } from '@/lib/asset-layout'
 import { ASSET_BASE } from '@/lib/config'
 import { DEFAULT_AGENT, loadAgents, type AgentIndex } from '@/lib/data/agents'
@@ -302,6 +303,7 @@ export function ComboPage() {
       <div ref={container} className="absolute inset-0" style={initial.capture ? { right: 'auto', bottom: 'auto', ...CAPTURE_SIZE } : undefined} />
       {frozen && <FrozenFrame canvas={frozen.canvas} thawing={frozen.thawing} />}
       {initial.ui && <EmbedStatus loading={loading && !frozen} error={shown.error} />}
+      {SCALE_READOUT && initial.debug && <ScaleReadout container={container} />}
       {loading && (
         <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-[3px] bg-black/30" role="progressbar" aria-label="Loading" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(share * 100)}>
           <div className="h-full bg-primary transition-[width] duration-300 ease-out" style={{ width: `${Math.max(4, share * 100)}%` }} />
