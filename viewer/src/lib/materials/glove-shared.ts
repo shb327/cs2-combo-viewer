@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { disposeMaterial } from '@/lib/viewer/dispose'
 import { SHADER_DIR, comboId, fallbackTexture, loadCombo, type ComboInfo, type CompositeTable } from '@/lib/materials/composite'
-import { GLOVE_RESOLVE, gloveMaterialParameters, gloveNormalInputs } from '@/lib/materials/glove-look'
+import { GLOVE_RESOLVE, gloveMaterialParameters, gloveNormalInputs, keepBaseUnderSheen } from '@/lib/materials/glove-look'
 
 /**
  * The game's glove compositor (csgo_customglove), as the asset pipeline exports it: one table (customglove.json:
@@ -119,7 +119,8 @@ export class GloveTargets {
   readonly resolve: THREE.RawShaderMaterial
   readonly material: THREE.MeshPhysicalMaterial
 
-  constructor(sheenScale: number) {
+  /** sheen: the final material's g_flSheenScale and g_flSheenTintColor (linear, sheenTint). */
+  constructor(sheen: { scale: number; tint: [number, number, number] }) {
     const rt = () => new THREE.WebGLRenderTarget(GLOVE_SIZE, GLOVE_SIZE, {
       type: THREE.HalfFloatType, depthBuffer: false, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping,
     })
@@ -129,6 +130,7 @@ export class GloveTargets {
       uniforms: {
         uAlbedo: { value: this.modes[0].texture }, uNormal: { value: this.modes[1].texture },
         uMetal: { value: this.modes[2].texture }, uAo: { value: this.modes[3].texture },
+        uSheenScale: { value: sheen.scale }, uSheenTint: { value: new THREE.Vector3(...sheen.tint) },
       },
     })
     this.target = new THREE.WebGLRenderTarget(GLOVE_SIZE, GLOVE_SIZE, {
@@ -138,8 +140,10 @@ export class GloveTargets {
     const [albedo, normal, orm, cloth] = this.target.textures
     /** The resolve writes linear albedo: stored as sRGB (SRGB8_ALPHA8), so dark tones don't band as in 8-bit linear. */
     albedo.colorSpace = THREE.SRGBColorSpace
-    const { sheenColor, ...parameters } = gloveMaterialParameters({ albedo, normal, orm, cloth }, sheenScale)
+    const { sheenColor, ...parameters } = gloveMaterialParameters({ albedo, normal, orm, cloth })
     this.material = new THREE.MeshPhysicalMaterial({ ...parameters, sheenColor: new THREE.Color(sheenColor, sheenColor, sheenColor) })
+    this.material.onBeforeCompile = (shader) => { shader.fragmentShader = keepBaseUnderSheen(shader.fragmentShader) }
+    this.material.customProgramCacheKey = () => 'glove-cloth'
   }
 
   /** The game's shader once per output mode (albedo, normal, metalness, AO), then the resolve. */

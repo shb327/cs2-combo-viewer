@@ -131,7 +131,7 @@ Instr = [byteOffset, op, ...args]   // the game's parameter expressions, run by 
   metalness and roughness, in the 8 weapon combos that would sample 17). Arrays of arrays (GLSL ES 3.10) are flattened.
 - Combo id: mixed radix over `static`, 9 values for `S_PAINT_STYLE`, 2 for every other (the game's own numbering).
 - Fragment shaders: GLSL ES 3.00 without `#version`, plain `uniform` declarations, one output, inputs named as `combo.inputs` (the vertex shaders are rebuilt in the viewer's code). Layer families of 4 textures (glove detail, grunge, damage…) are packed into `sampler2DArray`s to stay under WebGL's 16 textures.
-- The glove compositor runs once per output mode (albedo, normal, metalness, AO) and is resolved into the material's maps (`lib/materials/glove-shared.ts`, `glove-look.ts`): where its cloth output says the glove is fabric, the material keeps a quarter of its specular and lights it with the sheen.
+- The glove compositor runs once per output mode (albedo, normal, metalness, AO) and is resolved into the material's maps (`lib/materials/glove-shared.ts`, `glove-look.ts`): where its cloth output says the glove is fabric (and not metal), the material drops the GGX specular and lights it with a sheen of colour saturate(tint · √albedo · `g_flSheenScale`) at the composited roughness, as the game's `csgo_character` cloth shading does.
 - The glove compositor decodes its normal inputs hemi-octahedral, as the game stores them (from r and g; from a and g
   for the newer gloves' surface and substrate normals), but the export writes them as RGB normals: each sample is
   re-encoded to that layout as it is read (`gloveNormalInputs` in `lib/materials/glove-look.ts`). For the newer gloves'

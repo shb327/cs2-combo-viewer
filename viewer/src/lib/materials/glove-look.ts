@@ -86,20 +86,47 @@ export function gloveNormalInputs(frag: string): string {
 }
 
 /**
- * The share of the usual specular that cloth keeps. The game lights cloth with its cloth lobe instead (F_CLOTH_SHADING);
- * three.js's sheen stands in for it, darker at grazing angles, so a quarter of the specular is kept: fitted to the
- * game's pictures of Driver Gloves | Hand Sweaters (all of it: shiny like plastic) and Specialist Gloves' suede palm
- * (none: darker than in the game).
+ * The cloth mask and the specular intensity per texel, from the compositor's metalness output (m: metalness in y, cloth
+ * in z, both pre-linearized as the game writes them). The glove renders with csgo_character, whose cloth shading
+ * (g_bClothShading, feature F_CLOTH_SHADING) takes its mask as m.z · (1 − m.y) and, where it is 1, drops the GGX lobe
+ * and its multi-scatter compensation for a Charlie sheen. A specular intensity of 0 does both in three.js (its F0 and
+ * F90 are then 0). Leather, rubber and metal (mask 0) keep GGX with F0 0.04. GLSL the resolve runs, plain enough for the
+ * tests to run as it is.
  */
-export const CLOTH_SPECULAR = 0.25
+export const CLOTH_STEPS: [string, string][] = [
+  ['metal', 'clamp(cv(m.y), 0.0, 1.0)'],
+  ['cloth', 'clamp(cv(m.z), 0.0, 1.0) * (1.0 - metal)'],
+  ['specular', '1.0 - cloth'],
+]
+
+/**
+ * The sheen's colour per texel, csgo_character's cloth F0: saturate(g_flSheenTintColor · √albedo · g_flSheenScale),
+ * where the glove is cloth (albedo linear, a vec3 in the resolve). The √ gives cloth its pale, less saturated look in the
+ * game, and a large scale clips it toward white (Sport Gloves | Occult's 4: a pale pink sheen over the deep red).
+ */
+export const SHEEN_COLOR = 'clamp(tint * sqrt(max(albedo, 0.0)) * scale, 0.0, 1.0) * cloth'
+
+/**
+ * The sheen's roughness is the composited roughness, which three.js squares into α as the game does (α = r²). three's
+ * Charlie distribution is tabulated from 0.07; the game floors α at 1e-5 (r ≈ 0.003). No glove's cloth is that smooth.
+ */
+export const SHEEN_ROUGHNESS_FLOOR = 0.07
+
+/** A material's g_flSheenTintColor (sRGB) as the linear tint the resolve multiplies by: white when it has none. */
+export function sheenTint(value: unknown): [number, number, number] {
+  if (!Array.isArray(value) || value.length < 3 || !value.slice(0, 3).every((x) => typeof x === 'number')) return [1, 1, 1]
+  return value.slice(0, 3).map((x: number) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)) as [number, number, number]
+}
 
 /**
  * The game's outputs (one render target per F_OUTPUT_MODE) → albedo, normal map, ORM, cloth (pre-linearized values
- * undone). The cloth map holds the sheen colour (albedo where the glove is cloth) and, in its alpha, the specular
- * intensity: CLOTH_SPECULAR where the glove is cloth, 1 elsewhere.
+ * undone). ORM holds the composited roughness again in its alpha, for the sheen; the cloth map holds the sheen colour and,
+ * in its alpha, the specular intensity (CLOTH_STEPS, SHEEN_COLOR).
  */
 export const GLOVE_RESOLVE = `precision highp float;
 uniform sampler2D uAlbedo; uniform sampler2D uNormal; uniform sampler2D uMetal; uniform sampler2D uAo;
+uniform float uSheenScale;
+uniform vec3 uSheenTint;
 in vec2 vUv;
 layout(location = 0) out vec4 oAlbedo;
 layout(location = 1) out vec4 oNormal;
@@ -115,27 +142,41 @@ void main() {
   vec2 p = vec2(a + b, a - b) * 0.5;
   vec3 nn = normalize(vec3(p, 1.0 - abs(p.x) - abs(p.y)));
   vec4 m = texture(uMetal, vUv);
-  float cloth = clamp(cv(m.z), 0.0, 1.0);
+  float rough = cv(n.z);
+${CLOTH_STEPS.map(([name, expr]) => `  float ${name} = ${expr};`).join('\n')}
+  vec3 tint = uSheenTint;
+  float scale = uSheenScale;
+  vec3 sheen = ${SHEEN_COLOR};
   oAlbedo = vec4(albedo, 1.0);
   oNormal = vec4(vec3(nn.x, -nn.y, nn.z) * 0.5 + 0.5, 1.0);
-  oOrm = vec4(cv(texture(uAo, vUv).x), cv(n.z), cv(m.y), 1.0);
-  oCloth = vec4(albedo * cloth, 1.0 - ${(1 - CLOTH_SPECULAR).toFixed(2)} * cloth);
+  oOrm = vec4(cv(texture(uAo, vUv).x), rough, metal, max(rough, ${SHEEN_ROUGHNESS_FLOOR.toFixed(2)}));
+  oCloth = vec4(sheen, specular);
 }`
 
 export interface GloveMaps<T> { albedo: T; normal: T; orm: T; cloth: T }
 
 /**
- * The MeshPhysicalMaterial's parameters over the resolved maps. Where the compositor's cloth output says the glove
- * is fabric, the game's cloth shading lights it with the cloth lobe instead of the usual specular one: here the
- * sheen, with the specular intensity cut to CLOTH_SPECULAR (the cloth map's alpha). The full specular on top of the
- * sheen made knit look like plastic (Driver Gloves | Hand Sweaters). Leather, rubber and metal parts (cloth 0) keep it.
+ * The MeshPhysicalMaterial's parameters over the resolved maps: GGX where the specular intensity (the cloth map's alpha)
+ * says so, and three.js's Charlie sheen with the cloth map's colour and the ORM's roughness (its alpha) where the glove
+ * is cloth, as csgo_character's cloth shading lights it.
  */
-export function gloveMaterialParameters<T>(maps: GloveMaps<T>, sheenScale: number) {
+export function gloveMaterialParameters<T>(maps: GloveMaps<T>) {
   return {
     map: maps.albedo, normalMap: maps.normal, aoMap: maps.orm, roughnessMap: maps.orm, metalnessMap: maps.orm, roughness: 1, metalness: 1,
-    sheen: 1, sheenColor: Math.min(1, sheenScale * 0.5), sheenColorMap: maps.cloth, sheenRoughness: 0.6,
+    sheen: 1, sheenColor: 1, sheenColorMap: maps.cloth, sheenRoughness: 1, sheenRoughnessMap: maps.orm,
     specularIntensityMap: maps.cloth,
   }
+}
+
+const SHEEN_ENERGY = 'float sheenEnergyComp = 1.0 - 0.157 * max3( material.sheenColor );'
+
+/**
+ * three.js darkens everything under its sheen by 1 − 0.157 · max(sheen colour) (its energy compensation). The game keeps
+ * cloth's Lambert diffuse whole under the sheen: at Occult's near-white sheen three's would take 16% off the velvet.
+ */
+export function keepBaseUnderSheen(fragmentShader: string): string {
+  if (!fragmentShader.includes(SHEEN_ENERGY)) throw new Error('three.js\'s sheen energy compensation not found: check the physical shader')
+  return fragmentShader.replace(SHEEN_ENERGY, 'float sheenEnergyComp = 1.0;')
 }
 
 /**
