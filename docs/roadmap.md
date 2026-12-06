@@ -844,11 +844,12 @@ the studio so the light isn't the difference. Four causes, none shared; viewer c
   Checked on Driver Gloves | Imperial Plaid 630 against the game's look with the same knife and pose: swept over the
   whole offset range, each hand matched best near the rolled offset (left hand: the seed's stream, right hand: the
   seed + 1's, both in the kit's bounds); rolled in [0, 1), the left hand was a half block off.
-- **Driver Gloves | Hand Sweaters like plastic (fixed).** Not the roughness (about 0.8 on the knit) or metalness (0):
-  the material put three.js's full specular on top of the cloth sheen. The game lights cloth with its cloth lobe
-  instead; cloth (the compositor's cloth output) now keeps a quarter of the specular (`CLOTH_SPECULAR`, fitted to the
-  sweater and to Specialist Gloves' suede palm, which went darker than the game's with none). This touches every glove
-  with fabric, slightly (81 of 94 finishes; the print and placement unchanged).
+- **Driver Gloves | Hand Sweaters like plastic (partly fixed; replaced later, branch `fix-glove-cloth`).** Not the
+  metalness (0): the material put three.js's full specular on top of the cloth sheen. Cloth (the compositor's cloth
+  output) kept a quarter of the specular (`CLOTH_SPECULAR`, fitted to the sweater and to Specialist Gloves' suede palm,
+  which went darker than the game's with none). This touched every glove with fabric, slightly (81 of 94 finishes; the
+  print and placement unchanged). The roughness was misread here: the knit on the back of the hand reads about 0.46
+  (the pattern layer's own 0.431), not 0.8, so the quarter left a plastic shine. See "Glove cloth" below.
 - **Driver Gloves | Plum Quill dusty mauve instead of violet (fixed).** The newer gloves' tint ids are
   `g_vIdNColor = SrgbGammaToLinear(the paint's value)`: the colour in rgb, how strongly it covers the leather in alpha.
   The expression evaluator converted the alpha too (Plum Quill's 0.72 to 0.47), so the violet tint lay too thin over
@@ -1193,6 +1194,56 @@ On a Mac (Apple silicon), production builds with the hosted assets, headless Chr
   the rebuild included; a `setView` round trip, with a gloves float set in orbit; an unknown agent after looks kept
   with the look on screen; a vanilla knife's knife fields refused and its gloves changed; nothing asked yet refused
   with `kept: false`; `capture=1` refused.
+
+## Glove cloth (branch `fix-glove-cloth`)
+
+Sport Gloves | Occult's red panels were more saturated and orange than in the game, and Driver Gloves | Hand Sweaters
+still shone like plastic across the back of the hand. One cause for both: the viewer's stand-in for the game's cloth
+lighting. Viewer code only, no asset changed.
+
+- **Not the composite.** Occult's velvet comes out of the compositor at the texture's own crimson (86, 22, 34; the
+  texture's average 85, 21, 32): its surface layer's colour matrix is the identity, and its tint ids (only 4 and 5, the
+  gold print, cover anything) are converted as after Plum Quill's fix. The extra saturation came at lighting time.
+- **What the game does.** The glove model renders with `csgo_character`. Its cloth shading is a material bool
+  (`g_bClothShading`, from `F_CLOTH_SHADING`), not a static combo, read from its pixel shader (aniso gloss on, the
+  glove's combo). The cloth mask is the metalness map's z where it isn't metal (`m.z · (1 − m.y)`). Where it is 1 the
+  GGX lobe is lerped out, for direct light and the environment, and its multi-scatter compensation with it; a Charlie
+  sheen (Neubelt visibility, α = roughness², the same composited roughness) takes its place. The sheen colour is the
+  specular F0: `saturate(g_flSheenTintColor · √albedo · g_flSheenScale)`, the tint white unless the material sets it
+  (sRGB). The diffuse stays a full Lambert albedo under it. The √ is why cloth looks paler and less saturated in the
+  game's pictures, and Occult's scale of 4 clips its sheen to a pale pink (1, 0.36, 0.50).
+- **What the viewer did.** A sheen of the albedo's own colour times min(1, scale / 2) at a fixed roughness of 0.6, a
+  quarter of GGX on top, and three.js's darkening of the base under the sheen (1 − 0.157 · max(sheen colour)).
+- **The fix.** The resolve now writes the cloth mask as the game takes it, the sheen colour per texel (`SHEEN_COLOR`)
+  with the material's scale and tint, the specular intensity as 1 − cloth (three's F0 and F90 are then 0 on cloth: no
+  GGX and no multi-scatter), and the composited roughness again in the ORM map's alpha for the sheen
+  (`sheenRoughnessMap`, floored at three's 0.07). The material's sheen reads those maps, and the base is no longer
+  darkened under the sheen (`keepBaseUnderSheen`). Left out: the game's Schlick Fresnel on the sheen and its extra NoL
+  on direct light; the look didn't need them.
+- **The roughness, corrected.** The knit on the back of Hand Sweaters reads about 0.46 since `fix-glove-looks` (the
+  pattern layer's 0.431 where the argyle covers it), not "about 0.8" as noted there. `fix-glove-wear` and
+  `fix-glove-roughness` moved it by 0.01 to 0.02; `fix-glove-wear` did make the knit cleaner and brighter, so its shine
+  showed more. The quarter specular was fitted on the wrong premise.
+- **Left.** On Vertigo, Occult's velvet is a little warmer than in the game's inventory picture (its green and blue even,
+  where the picture has more blue): Vertigo's sun is warm (linear blue 55% of red), the picture's rig neutral. The
+  material holds the game's values (the sheen map on the velvet reads 255, 91, 127).
+
+**Checks.** All 94 glove finishes captured through `/combo?capture=1` before and after (Karambit | Doppler (Ruby), seed
+1, float 0.15 or the kit's nearest). By the share of the frame that changed by more than 8 levels:
+
+- **Large (over 3%): 18**: Occult 8.2%, Big Game 8.0%, Hand Sweaters 6.9%, Imperial Plaid 6.0%, Cloud Chaser 5.9%,
+  Convoy 5.1%, Emerald Web, Crimson Web, Forest DDPAT, Queen Jaguar, Foundation, Buckshot, Badlands, Slingshot,
+  Scarlet Shamagh, Superconductor, Pandora's Box, Lt. Commander (4.0 to 3.0%).
+- **Medium (1 to 3%): 36**, among them Amphibious, Crimson Kimono, Field Agent, Marble Fade, Snow Leopard, Black Tie,
+  Crimson Weave, Red Racer, Racing Green, Fade, Violet Beadwork, Brocade Crane and Brocade Flowers.
+- **Small (0.1 to 1%): 28**: the Moto, Hydra, Bloodhound and Broken Fang finishes, Hand Wraps | Leather and Duct Tape,
+  Seigaiha, Omega, Blaze, Blackbook, Chocolate Chesterfield.
+- **Slight (under 0.1%): 7**: Plum Quill, Lime Polycam, Charred, Pillow Punchers, Wave Chaser, Big Swell, Nocts.
+- **Unchanged: 5**: King Snake, Diamondback, Sunburst, Ultra Violent, Vice (no cloth).
+
+Knives alone (`view=orbit`: Karambit | Doppler (Ruby), M9 Bayonet | Case Hardened, vanilla Flip and Classic) are
+byte-identical, as is a second capture of the same build. Combo Skin's screenshots of the changed gloves need
+redrawing: the worker's `RENDER_REVISION` is 7.
 
 ## Phase 6 notes (from phase 5)
 
