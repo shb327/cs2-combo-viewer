@@ -6,7 +6,7 @@ import type { KitRollPlan } from '@/lib/data/catalog'
 import { evalExpr, uniformValue, type CompositeTable, type ExprContext } from '@/lib/materials/composite'
 import { GLOVE_VS_TYPES, GloveTargets, comboSets, fallbackTexture, gloveVertexShader, isSrgb, loadGloveProgram, vsUniform, type GloveProgram } from '@/lib/materials/glove-shared'
 import { packLayers } from '@/lib/materials/glove'
-import { gloveV2WearParam } from '@/lib/materials/glove-look'
+import { gloveV2WearParam, sheenTint } from '@/lib/materials/glove-look'
 
 type Params = Record<string, number | boolean | number[] | string>
 
@@ -75,7 +75,11 @@ export class GloveV2Finish {
     })
     this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.program)
     this.quad.frustumCulled = false
-    this.targets = new GloveTargets(Number(inputs.material.g_flSheenScale ?? 1))
+    const m = inputs.material
+    this.targets = new GloveTargets({
+      scale: Number(m.g_flSheenScale ?? shader.table.ps.g_flSheenScale?.default?.[0] ?? 0.667),
+      tint: sheenTint(m.g_flSheenTintColor),
+    })
     this.material = this.targets.material
   }
 

@@ -7,6 +7,7 @@ import { uniformValue, type ExprContext } from '@/lib/materials/composite'
 export { packLayers } from '@/lib/materials/composite'
 import type { Value } from '@/lib/materials/composite-expr'
 import { GLOVE_VS_TYPES, GloveTargets, gloveVertexShader, vsUniform, type GloveProgram } from '@/lib/materials/glove-shared'
+import { sheenTint } from '@/lib/materials/glove-look'
 
 /** A glove paint's material (the kit's vmat): its features, values and textures. */
 export interface Vmat {
@@ -56,7 +57,7 @@ export class GloveFinish {
     })
     this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.program)
     this.quad.frustumCulled = false
-    this.targets = new GloveTargets(this.number('g_flSheenScale'))
+    this.targets = new GloveTargets({ scale: this.number('g_flSheenScale'), tint: sheenTint(vmat.vectors.g_flSheenTintColor) })
     this.material = this.targets.material
   }
 
