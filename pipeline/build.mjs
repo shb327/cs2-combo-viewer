@@ -124,7 +124,7 @@ const ATTACK_CLIPS = ['light_miss1', 'light_miss2', 'heavy_miss1']
 /**
  * Each knife's first-person clips. Its viewmodel animations sit in a folder named as its model's
  * (weapons/models/knife/knife_m9/… → animation/anims/viewmodel/knife/knife_m9/): the first idle (idle1_<x>, else
- * idle_<x>), the first inspect (lookat01_<x>) and the swings (ATTACK_CLIPS).
+ * idle_<x>), the first inspect (lookat01_<x>), the swings (ATTACK_CLIPS) and the idle moves (below).
  */
 const firstPerson = {}
 for (const { def } of knives) {
@@ -137,10 +137,40 @@ for (const { def } of knives) {
   if (!idle) { fail(def.name, null, 'clips', `no idle clip in ${dir}`); continue }
   const attacks = ATTACK_CLIPS.filter((a) => has(`${a}_${suffix}`)).map((name) => ({ name, clip: `${name}_${suffix}` }))
   for (const a of ATTACK_CLIPS) if (!attacks.some((x) => x.name === a)) fail(def.name, null, 'clips', `no ${a} clip in ${dir}`)
-  firstPerson[def.name] = { dir, idle, inspect, attacks }
+  firstPerson[def.name] = { dir, suffix, idle, inspect, attacks, moves: [] }
 }
 const clipPath = (item, clip) => `${firstPerson[item].dir}${clip}.vnmclip`
-const clips = Object.entries(firstPerson).flatMap(([item, c]) => [c.idle, c.inspect, ...c.attacks.map((a) => a.clip)].filter(Boolean).map((x) => clipPath(item, x)))
+
+/**
+ * Each knife's idle moves: the clips its knife graph's IdleBreaker state chooses from besides the breathing idle.
+ * The graph (animation/graphs/viewmodel/viewmodel_knife.vnmgraph+<knife>.vnmgraph, or viewmodel_knife_<knife>.vnmgraph
+ * for the Butterfly, Karambit and Talon) has a state machine actions/Idle/SM: the state Idle loops idle1, and
+ * IdleBreaker's Parameterized Clip Selector picks idle1, idle2 or idle3 by idle_variation. A knife's graph is the one
+ * whose clips include its breathing idle. Bowie, Falchion and Shadow Daggers wire only idle1 there: no moves.
+ */
+{
+  const graphs = [...FILES].filter((f) => /^animation\/graphs\/viewmodel\/viewmodel_knife[^/]*\.vnmgraph_c$/.test(f)).map(strip)
+  const r = extract(graphs.map((p) => ({ kind: 'kv', path: p, out: workFile(p, '.json') })), path.join(WORK, 'jobs-graphs'))
+  const docs = []
+  for (const p of graphs) {
+    const e = r.get(p)
+    if (!e || e.error) { console.warn(`  graph ${p}: ${e?.error ?? 'not extracted'}`); continue }
+    docs.push(readJson(e.out))
+  }
+  for (const [item, c] of Object.entries(firstPerson)) {
+    const graph = docs.find((g) => (g.m_resources ?? []).includes(clipPath(item, c.idle)))
+    if (!graph) { fail(item, null, 'clips', `no knife graph plays ${clipPath(item, c.idle)}`); continue }
+    const selector = graph.m_nodes.find((n, i) => /^actions\/Idle\/SM\/IdleBreaker\//.test(graph.m_nodePaths[i]) && /^CNmParameterizedClipSelectorNode/.test(n._class))
+    for (const o of selector?.m_optionNodeIndices ?? []) {
+      const res = graph.m_resources[graph.m_nodes[o]?.m_nDataSlotIdx]
+      if (!res?.startsWith(c.dir) || !FILES.has(res + '_c')) continue
+      const clip = path.posix.basename(res, '.vnmclip')
+      if (clip === c.idle || c.moves.some((m) => m.clip === clip)) continue
+      c.moves.push({ name: clip.replace(new RegExp(`_${c.suffix}$`), ''), clip })
+    }
+  }
+}
+const clips = Object.entries(firstPerson).flatMap(([item, c]) => [c.idle, c.inspect, ...c.attacks.map((a) => a.clip), ...c.moves.map((m) => m.clip)].filter(Boolean).map((x) => clipPath(item, x)))
 const kvFiles = new Map()
 /** Loads KV3 files; returns the ones that failed, with their errors. */
 const loadKv = (paths, round) => {
@@ -168,6 +198,12 @@ const models = [...new Set([...knives.map((k) => k.def.model_player), ...gloves.
     // A swing that can't be decoded is left out; the knife keeps the others.
     c.attacks = c.attacks.filter((a) => {
       const p = clipPath(item, a.clip)
+      if (bad.has(p)) fail(item, null, 'clips', `${p}: ${bad.get(p)}`)
+      return !bad.has(p)
+    })
+    // So is an idle move: the knife breathes without it.
+    c.moves = c.moves.filter((m) => {
+      const p = clipPath(item, m.clip)
       if (bad.has(p)) fail(item, null, 'clips', `${p}: ${bad.get(p)}`)
       return !bad.has(p)
     })
@@ -582,7 +618,7 @@ for (const a of agents) {
 written.push(writeJson('agents.json', agentIndex))
 
 // First person: the knife's pose (its idle's first frame), its inspect, its own skeleton and bind, and the glove skeletons.
-const fp = { index: {}, inspect: {}, idle: {}, attack: {} }
+const fp = { index: {}, inspect: {}, idle: {}, attack: {}, idleMoves: {} }
 const weaponSkeletons = {}, weaponBinds = {}
 for (const [item, c] of Object.entries(firstPerson)) {
   const def = itemDef(item)
@@ -626,6 +662,11 @@ for (const [item, c] of Object.entries(firstPerson)) {
     written.push(writeJson(`firstperson/attack/${item}/${a.name}.json`, asClip(clip, a.clip)))
   }
   if (c.attacks.length) fp.attack[item] = c.attacks.map((a) => ({ name: a.name, file: `${item}/${a.name}.json` }))
+  for (const m of c.moves) {
+    const clip = readJson(workFile(clipPath(item, m.clip), '.json'))
+    written.push(writeJson(`firstperson/idle_moves/${item}/${m.name}.json`, asClip(clip, m.clip)))
+  }
+  if (c.moves.length) fp.idleMoves[item] = c.moves.map((m) => ({ name: m.name, file: `${item}/${m.name}.json` }))
 }
 written.push(writeJson('firstperson/index.json', fp.index))
 written.push(writeJson('firstperson/inspect_index.json', fp.inspect))
@@ -637,6 +678,8 @@ written.push(writeJson('firstperson/arms_models.json', armsModels))
 // empty index, so the viewer doesn't ask for files that aren't there. The glove inspect clips are fetched only when
 // inspect_index.json lists them (gloves_deploy, gloves_anim).
 written.push(writeJson('firstperson/attack_index.json', fp.attack))
+// The idle moves: { [item]: { name, file }[] }, the files under firstperson/idle_moves/ (knives without moves left out).
+written.push(writeJson('firstperson/idle_moves_index.json', fp.idleMoves))
 written.push(writeJson('agent_patches.json', {}))
 const firstGlove = Object.values(armsModels)[0]
 if (firstGlove) written.push(writeJson('firstperson/arms.json', firstGlove))
