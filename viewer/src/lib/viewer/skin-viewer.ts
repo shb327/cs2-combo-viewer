@@ -16,6 +16,7 @@ import { defaultPetClip, loadPetClip, loadPets, petClips, type PetIndex, type Pe
 import { loadPins } from '@/lib/data/pins'
 import { DEFAULT_AGENT } from '@/lib/data/agents'
 import { handIK, poseRig, samplePose, SkinnedGeometry, type InspectClip, type RigPart, type ViewmodelPose, type WeaponBind } from '@/lib/viewer/firstperson'
+import { KnifeActions } from '@/lib/viewer/knife-idle'
 import type { CharmPart } from '@/lib/materials/charm'
 import { packStickers, stickerCard } from '@/lib/materials/sticker'
 import { FixedInspect } from '@/lib/viewer/fixed-inspect'
@@ -161,6 +162,15 @@ export class SkinViewer {
   private standalone: { setWear?: (w: number) => void; setCard?: (on: boolean) => void; parts?: CharmPart[]} | null = null
   /** Bumped by clear(): a load (item, sticker or charm view) that finished late is dropped. */
   private loadToken = 0
+  /**
+   * A first-person knife as its graph plays it, live: the breathing with its idle moves, and the inspect and swings
+   * blending in and out (knife-idle.ts). Not used while the pose is held still (`setStillTime`): that is the plain loop.
+   */
+  private knife: { item: string; actions: KnifeActions; movesAsked: boolean } | null = null
+  /** The time (ms) the last frame was drawn for: the clock the knife's actions start on. */
+  private frameTime = 0
+  /** The visitor asked for less motion: the knife breathes without its idle moves. */
+  private readonly reducedMotion = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-reduced-motion: reduce)') : null
   /** The framed model's size and the side it's viewed from, to re-fit the view when the panel resizes. */
   private fit: { size: THREE.Vector3; side: THREE.Vector3; lookX: boolean } | null = null
 
@@ -202,6 +212,7 @@ export class SkinViewer {
     this.resize()
     this.placeLights()
     this.renderer.setAnimationLoop((time) => this.tick(time))
+    this.reducedMotion?.addEventListener('change', () => { if (this.knife) this.knife.actions.idle.movesOn = !this.reducedMotion?.matches })
     const canvas = this.renderer.domElement
     canvas.addEventListener('pointermove', (e) => {
       const r = canvas.getBoundingClientRect()
@@ -228,7 +239,9 @@ export class SkinViewer {
     this.adapt(time)
     const pose = this.stillTime ?? time
     if (this.firstPerson) this.updateViewmodel(pose / 1000)
+    this.frameTime = time
     if (this.inspectStart !== null) this.stepInspect(time)
+    else if (this.knife && this.stillTime === null) this.stepKnife(time)
     else if (this.fpRig?.idleLoop) this.stepIdle(pose)
     else if (!this.firstPerson) this.fixed.step(this.autoRotate)
     if (this.agentRig) poseAgent(this.agentRig, (time - this.agentRig.start) / 1000)
@@ -344,6 +357,8 @@ export class SkinViewer {
     weapon.matrixAutoUpdate = false
     rig.weapon = weapon
     this.fpRig = rig
+    this.knife = idleLoop ? { item: name, actions: new KnifeActions(name, idleLoop, samplePose), movesAsked: false } : null
+    if (this.knife) this.knife.actions.idle.movesOn = !this.reducedMotion?.matches
     /** A newly drawn knife's light swings start from the first. */
     this.attackNext = 0
     poseRig(rig.parts, handIK(pose), rig.weapon, rig.bind)
@@ -425,6 +440,7 @@ export class SkinViewer {
     if (!clip) this.attackClips.set(entry.file, (clip = json<InspectClip>(this.loader.firstPersonBase + 'attack/' + entry.file)))
     const loaded = await clip.catch(() => null)
     if (!loaded || this.fpRig !== rig) return
+    if (this.playKnife(loaded, 'attack')) return
     this.inspectClips = [loaded]
     if (rig.weapon) rig.weapon.visible = true
     this.inspectStart = performance.now()
@@ -497,6 +513,7 @@ export class SkinViewer {
   /** Plays the first-person weapon's inspect animation (from the start, if it was already playing). */
   inspect(): void {
     if (!this.fpRig?.inspect) return
+    if (this.playKnife(this.fpRig.inspect, 'inspect')) return
     this.inspectClips = [this.fpRig.inspect]
     if (this.fpRig.weapon) this.fpRig.weapon.visible = true
     this.inspectStart = performance.now()
@@ -511,9 +528,52 @@ export class SkinViewer {
   inspectGloves(): void {
     const rig = this.fpRig
     if (!rig?.gloveInspect || !this.fpGlove) return
+    /** The knife's own inspect or swing stops: the look at the gloves plays as before. */
+    this.knife?.actions.stop()
     this.inspectClips = rig.gloveInspect
     if (rig.weapon) rig.weapon.visible = false
     this.inspectStart = performance.now()
+  }
+
+  /**
+   * A knife's inspect or swing through its graph's blends (live first person only).
+   * @returns false when the plain path plays it instead (no knife, or the pose held still)
+   */
+  private playKnife(clip: InspectClip, kind: 'inspect' | 'attack'): boolean {
+    const knife = this.knife, rig = this.fpRig
+    if (!knife || !rig || this.stillTime !== null) return false
+    /** Over the look at the gloves: no blend from it (the knife comes back into the hand at once, as before). */
+    const cut = this.inspectStart !== null
+    this.inspectStart = null
+    this.inspectClips = null
+    if (rig.weapon) rig.weapon.visible = true
+    knife.actions.play(clip, kind, this.frameTime / 1000, cut)
+    return true
+  }
+
+  /** Poses a live first-person knife at `now` (ms): its idle with its moves, or its inspect or swing. */
+  private stepKnife(now: number): void {
+    const rig = this.fpRig, knife = this.knife
+    if (!rig || !knife) return
+    if (!knife.movesAsked) {
+      knife.movesAsked = true
+      void this.loadIdleMoves(knife)
+    }
+    poseRig(rig.parts, handIK(knife.actions.pose(now / 1000)), rig.weapon, rig.bind)
+  }
+
+  /**
+   * Fetches the knife's idle moves (firstperson/idle_moves_index.json), once its live idle starts. An asset release
+   * without them (or a knife with none) leaves it breathing.
+   */
+  private async loadIdleMoves(knife: NonNullable<SkinViewer['knife']>): Promise<void> {
+    const base = this.loader.firstPersonBase
+    try {
+      const res = await fetch(base + 'idle_moves_index.json')
+      const index = res.ok ? (await res.json()) as Record<string, { name: string; file: string }[]> : {}
+      const moves = await Promise.all((index[knife.item] ?? []).map((m) => json<InspectClip>(base + 'idle_moves/' + m.file)))
+      if (this.knife === knife) knife.actions.idle.moves = moves
+    } catch { /* no moves: it breathes */ }
   }
 
   /** Poses the animated idle at `now` (ms), looping. */
@@ -1038,6 +1098,7 @@ export class SkinViewer {
     this.framedShown = false
     this.agentWeaponItem = null
     this.agentGlove = null
+    this.knife = null
     this.inspectStart = null
     this.inspectClips = null
     this.gloveLookItem = null
