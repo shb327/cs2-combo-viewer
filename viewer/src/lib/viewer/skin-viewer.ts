@@ -555,7 +555,8 @@ export class SkinViewer {
   private stepKnife(now: number): void {
     const rig = this.fpRig, knife = this.knife
     if (!rig || !knife) return
-    if (!knife.movesAsked) {
+    /** Not with reduced motion: they wouldn't play (fetched if that changes). */
+    if (!knife.movesAsked && knife.actions.idle.movesOn) {
       knife.movesAsked = true
       void this.loadIdleMoves(knife)
     }
