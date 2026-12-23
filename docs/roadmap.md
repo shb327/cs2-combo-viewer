@@ -138,7 +138,8 @@ Found, not changed:
   view is a fit, not the game's values. A full, uncropped screenshot with known `viewmodel_fov` / `viewmodel_offset_*`
   would settle it.
 - `idle1_karambit` is the right idle: the graph picks idle1 or idle2 by `idle_variation`; idle2 turns the hand up
-  further than the reference. The idle moves the hand under 2°.
+  further than the reference. The idle moves the hand under 2°. (Corrected in "Knife idle moves" below: idle1 is the
+  breathing loop; idle2 is a move played now and then from it.)
 - **The inspect** (`lookat01_karambit`, 4.87 s) plays through and returns to the idle (`b3-inspect-grid.png`): the hand
   turns palm out and the knife spins on the index finger. Not checked against the game: no inspect reference yet.
 - **The leather and skin colour is the light, not the material.** In the same spots the leather-to-skin ratio matches
@@ -1244,6 +1245,62 @@ lighting. Viewer code only, no asset changed.
 Knives alone (`view=orbit`: Karambit | Doppler (Ruby), M9 Bayonet | Case Hardened, vanilla Flip and Classic) are
 byte-identical, as is a second capture of the same build. Combo Skin's screenshots of the changed gloves need
 redrawing: the worker's `RENDER_REVISION` is 7.
+
+## Knife idle moves (branch `knife-idle-moves`)
+
+Status: **built, not released**. In first person each knife only breathed (its `idle1` looped). The game plays a move
+now and then (a flip, a spin, a look at the blade) and blends inspects and swings in and out by its graph.
+
+**What the game's files say.** The knife graphs (`animation/graphs/viewmodel/viewmodel_knife.vnmgraph` with a variation
+per knife that only swaps clips, and the Butterfly's, Karambit's and Talon's own graphs) have the state machine
+`actions/Idle/SM`: the state `Idle` loops `idle1` and raises `WPN_IDLE_COMPLETE` in each loop's last 0.1 s; the state
+`IdleBreaker` plays one clip from a selector over `idle1`, `idle2`, `idle3` on `idle_variation` (no weights, missing
+clips skipped). It is entered on `action_reset` with `action == action_idle`, blended in over 0.2 s linear, and left
+when the clip completes, blended back over 0.2 s linear. **17 knives have one move, `idle2`** (none has an `idle3`;
+Bowie, Falchion and Shadow Daggers have none). When a move starts and which one is set by the game's code, not the
+files.
+
+| Transition | Shared graph | Karambit | Butterfly | Talon |
+| --- | --- | --- | --- | --- |
+| Idle or inspect → swing | cut | cut | cut | cut |
+| Swing → idle | 0.2 s linear | 0.2 s linear | 0.2 s linear | 0.2 s linear |
+| Inspect → idle | 0.3 s InOutQuad | 0.3 s InOutQuad | 0.3 s InOutQuad | 0.3 s InOutQuad |
+| → inspect, fully in Idle | 0.4 s | 0.3 s | 0.2 s | 0.3 s |
+| → inspect, otherwise | 0.65 s | 0.65 s | 0.2 s | 0.3 s |
+
+(The shared graph and the Karambit's switch on `WPN_STATE_IDLE` being fully in its state; the Butterfly and Talon have
+one value.)
+
+- [x] The build: `firstperson/idle_moves/<item>/<name>.json` (the inspect's clip format) and `idle_moves_index.json`,
+  found from the graph whose clips include the knife's idle ([asset-format.md](asset-format.md)). 17 clips, 1.57 MB
+  (62 to 240 KB each; Classic and Butterfly the longest, about 4 s), about 0.28 MB compressed.
+- [x] The viewer (`lib/viewer/knife-idle.ts`): one move after a random 3 to 6 breathing loops, starting only at a loop
+  boundary, blended in and out over 0.2 s; the breathing restarts where the move's blend out begins. **The wait,
+  `IDLE_MOVE_WAIT_LOOPS`, is chosen by eye, not from the game files** (the game's timing is in its code); it may be
+  timed in the game later. A move due while the page was hidden is skipped, not joined halfway.
+- [x] Inspects and swings take over from breathing or a move with the table's blends; the idle starts again from the
+  clip's end.
+- [x] **Changed from before:** an inspect used to snap in, and every inspect and swing snapped back to the idle's first
+  frame with the breathing at an arbitrary phase. Now the inspect blends in by the table, the return blends 0.3 s
+  InOutQuad from an inspect and 0.2 s linear from a swing, and the breathing restarts at its start. Swings still cut
+  in, as in the graph.
+- [x] Screenshots (`capture=1`) and reduced motion: breathing only, as before; the moves aren't fetched. An older
+  release without `idle_moves_index.json` just breathes.
+
+#### Checks
+
+On the PC, the branch's dev build with a local asset build, headless Chrome on a stepped clock.
+
+- **Capture unchanged**: the worker's e2e (its 4 combos and the no-seeds combo, hosted release `71979e622923`) from
+  `main` and this branch: all 13 PNGs byte-identical. With the local assets (moves included), Karambit | Doppler
+  (Ruby), vanilla Butterfly, vanilla Classic and Bowie through `/combo?capture=1`: byte-identical. `RENDER_REVISION`
+  stays.
+- **Moves in the embed**: Classic, Butterfly and Karambit each start their move at a loop boundary and blend back;
+  Classic's 4 s move with the breathing back 0.2 s before its end and the next move set 6 loops later. An inspect
+  during Classic's move (0.4 s in, 0.3 s back), a swing during the Butterfly's (cut in, 0.2 s back). Bowie (no move)
+  breathes; a 404 on the moves index breathes, no error; reduced motion breathes and fetches nothing.
+- **The app** (`/skin/…?fp=1`): an inspect during the Karambit's move (0.3 s in), a swing during the M9's.
+- Unit tests (`test/knife-idle.test.mjs`): the schedule, the blends, the late start, every knife's inspect blend.
 
 ## Phase 6 notes (from phase 5)
 
