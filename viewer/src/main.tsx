@@ -8,6 +8,9 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { AppRoutes } from '@/routes'
 import '@/index.css'
 
+/** The viewer's version, on the page (<html data-version>): which build it is. */
+document.documentElement.dataset.version = __APP_VERSION__
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <BrowserRouter>
