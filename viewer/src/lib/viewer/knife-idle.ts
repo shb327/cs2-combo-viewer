@@ -1,0 +1,233 @@
+import * as THREE from 'three'
+import type { BonePose, InspectClip, ViewmodelPose } from './firstperson'
+
+/**
+ * A knife's first person as its viewmodel graph plays it (animation/graphs/viewmodel/viewmodel_knife*.vnmgraph): the
+ * state machine `actions` with the states Idle, Inspect and Attack, and inside Idle the breathing loop (idle1) with
+ * now and then an idle move (the state IdleBreaker: idle2).
+ *
+ * Times are in seconds on one clock.
+ */
+
+/**
+ * How many breathing loops pass before an idle move: a whole number from the first to the second, at random, and the
+ * move starts only where a loop ends. Chosen by eye, not from the game files: the graph starts a move when the game's
+ * code sends it (`action_idle` with `action_reset`), and when it does so is in the code, not in the files.
+ */
+export const IDLE_MOVE_WAIT_LOOPS: readonly [number, number] = [3, 6]
+
+/** Breathing → move and move → breathing (Idle/SM's IdleBreaker transition and its State Completed one): 0.2 s, linear. */
+export const IDLE_MOVE_BLEND = 0.2
+
+/**
+ * Into the inspect (actions' Global Transitions/Inspect): from fully in Idle (`WPN_STATE_IDLE` FullyInState), else
+ * (from a swing, or while blending back into Idle). The shared graph's Float Switch picks 0.4 or 0.65; the Karambit's
+ * 0.3 or 0.65; the Butterfly's and the Talon's own graphs have one value.
+ */
+const INSPECT_BLEND: Record<string, { idle: number; other: number }> = {
+  default: { idle: 0.4, other: 0.65 },
+  weapon_knife_karambit: { idle: 0.3, other: 0.65 },
+  weapon_knife_butterfly: { idle: 0.2, other: 0.2 },
+  weapon_knife_widowmaker: { idle: 0.3, other: 0.3 },
+}
+/** Back to Idle from the inspect (Transition Conduit: 0.3 s, InOutQuad) and from a swing (Global Transitions/Idle: 0.2 s, linear), in every knife graph. */
+export const INSPECT_RETURN = 0.3
+export const ATTACK_RETURN = 0.2
+/** A swing cuts in at once (Global Transitions/Attack: 0 s). */
+export const ATTACK_BLEND = 0
+
+export const linear = (x: number): number => x
+export const inOutQuad = (x: number): number => (x < 0.5 ? 2 * x * x : 1 - (-2 * x + 2) ** 2 / 2)
+
+/** The inspect's blend-in for a knife (its item name), from fully in Idle or not. */
+export function inspectBlend(item: string, fullyInIdle: boolean): number {
+  const b = INSPECT_BLEND[item] ?? INSPECT_BLEND.default
+  return fullyInIdle ? b.idle : b.other
+}
+
+const qa = new THREE.Quaternion(), qb = new THREE.Quaternion()
+
+function blendBones(a: BonePose, b: BonePose, w: number): BonePose {
+  const same = a.bones.length === b.bones.length && a.bones.every((n, i) => n === b.bones[i])
+  const index = same ? null : new Map(a.bones.map((n, i) => [n, i]))
+  return {
+    ...b,
+    pose: b.pose.map(([tb, rb, sb], i) => {
+      const j = index ? index.get(b.bones[i]) : i
+      if (j === undefined) return [tb, rb, sb]
+      const [ta, ra, sa] = a.pose[j]
+      qa.fromArray(ra)
+      qb.fromArray(rb)
+      return [[0, 1, 2].map((k) => ta[k] + (tb[k] - ta[k]) * w), qa.slerp(qb, w).toArray() as number[], sa + (sb - sa) * w]
+    }),
+  }
+}
+
+/** The pose `w` of the way from `a` to `b` (0: a, 1: b): per bone, the translation lerped and the rotation slerped. */
+export function blendPose(a: ViewmodelPose, b: ViewmodelPose, w: number): ViewmodelPose {
+  if (w <= 0) return a
+  if (w >= 1) return b
+  const out: ViewmodelPose = { clip: b.clip, viewmodel: blendBones(a.viewmodel, b.viewmodel, w) }
+  if (a.weapon && b.weapon && a.weapon.skeleton === b.weapon.skeleton) out.weapon = { ...blendBones(a.weapon, b.weapon, w), skeleton: b.weapon.skeleton }
+  else if (w < 0.5 ? a.weapon : b.weapon) out.weapon = w < 0.5 ? a.weapon : b.weapon
+  return out
+}
+
+type Sample = (clip: InspectClip, time: number) => ViewmodelPose
+const wrap = (t: number, d: number) => ((t % d) + d) % d
+
+/**
+ * The Idle state: the breathing loop and its moves. It starts with the breathing at time 0 of the clock (as the
+ * viewer's plain loop did), so until the first move the pose is the same as before.
+ */
+export class KnifeIdle {
+  /** The moves to choose from (fetched after the knife is drawn; none: it only breathes). */
+  moves: InspectClip[] = []
+  /** Off: only the breathing (reduced motion). A move playing finishes. */
+  movesOn = true
+  /** Where the breathing's time 0 is. */
+  private origin = 0
+  /** When the next move starts (a loop's end), or null while none is due yet. */
+  private next: number | null = null
+  private move: { clip: InspectClip; start: number } | null = null
+  private readonly breath: InspectClip
+  private readonly sample: Sample
+  private readonly random: () => number
+
+  constructor(breath: InspectClip, sample: Sample, random: () => number = Math.random) {
+    this.breath = breath
+    this.sample = sample
+    this.random = random
+  }
+
+  /** The Idle state entered again at `t` (after an inspect or a swing): the breathing from its start, a new wait. */
+  restart(t: number): void {
+    this.origin = t
+    this.move = null
+    this.next = null
+  }
+
+  /** Whether a move is playing at the last `pose`. */
+  get moving(): boolean {
+    return this.move !== null
+  }
+
+  /** The next move's start: after a random number of loops (IDLE_MOVE_WAIT_LOOPS), counted from the loop playing at `t`. */
+  private schedule(t: number): number {
+    const d = this.breath.duration
+    const [lo, hi] = IDLE_MOVE_WAIT_LOOPS
+    const loops = lo + Math.floor(this.random() * (hi - lo + 1))
+    return this.origin + (Math.floor((t - this.origin) / d + 1e-6) + loops) * d
+  }
+
+  private breathing(t: number): ViewmodelPose {
+    return this.sample(this.breath, wrap(t - this.origin, this.breath.duration))
+  }
+
+  /** The pose at `t` (not before the last one asked for). */
+  pose(t: number): ViewmodelPose {
+    const d = this.breath.duration
+    if (this.move && t >= this.move.start + this.move.clip.duration) {
+      // The move done: the breathing came back from its start IDLE_MOVE_BLEND before the move's end.
+      this.origin = this.move.start + this.move.clip.duration - Math.min(IDLE_MOVE_BLEND, this.move.clip.duration)
+      this.move = null
+      this.next = null
+    }
+    if (!this.move) {
+      if (!this.movesOn || !this.moves.length) this.next = null
+      else {
+        this.next ??= this.schedule(t)
+        if (t >= this.next) {
+          const start = this.next
+          this.next = null
+          // Late by more than a frame or so (the page was hidden): wait again from here instead of a move half over.
+          if (t - start < 0.25) this.move = { clip: this.moves[Math.floor(this.random() * this.moves.length)], start }
+        }
+      }
+    }
+    if (!this.move) return this.breathing(t)
+    const { clip, start } = this.move
+    const u = t - start, L = clip.duration, blend = Math.min(IDLE_MOVE_BLEND, L / 2)
+    const m = this.sample(clip, u)
+    if (u < blend) return blendPose(this.breathing(t), m, u / blend)
+    if (u > L - blend) {
+      const back = u - (L - blend)
+      return blendPose(m, this.sample(this.breath, wrap(back, d)), back / blend)
+    }
+    return m
+  }
+}
+
+/** What feeds a pose at a time: a clip playing, the idle, or a blend of them. */
+type Source = (t: number) => ViewmodelPose
+
+/**
+ * The knife's actions over its idle: an inspect or a swing takes over with the graph's blend, and when it ends the
+ * Idle state comes back with the graph's blend (the breathing from its start).
+ */
+export class KnifeActions {
+  readonly idle: KnifeIdle
+  private action: { clip: InspectClip; kind: 'inspect' | 'attack'; start: number } | null = null
+  private blend: { from: Source; start: number; duration: number; ease: (x: number) => number } | null = null
+
+  private readonly item: string
+  private readonly sample: Sample
+
+  constructor(item: string, breath: InspectClip, sample: Sample, random: () => number = Math.random) {
+    this.item = item
+    this.sample = sample
+    this.idle = new KnifeIdle(breath, sample, random)
+  }
+
+  /** Whether an inspect or a swing is playing (at the last `pose`). */
+  get playing(): 'inspect' | 'attack' | null {
+    return this.action?.kind ?? null
+  }
+
+  /** The current pose's source, frozen as it is now (an action or a blend in progress), for a blend away from it. */
+  private source(): Source {
+    const action = this.action, blend = this.blend
+    const target: Source = action ? (t) => this.sample(action.clip, Math.min(t - action.start, action.clip.duration)) : (t) => this.idle.pose(t)
+    if (!blend) return target
+    return (t) => {
+      const p = (t - blend.start) / blend.duration
+      return p >= 1 ? target(t) : blendPose(blend.from(t), target(t), blend.ease(Math.max(0, p)))
+    }
+  }
+
+  /**
+   * Starts an inspect or a swing at `t` (from its start, over whatever plays).
+   * @param cut no blend in (what was on screen wasn't this knife's own animation)
+   */
+  play(clip: InspectClip, kind: 'inspect' | 'attack', t: number, cut = false): void {
+    const fullyInIdle = !this.action && !this.blend
+    const duration = cut || kind === 'attack' ? ATTACK_BLEND : inspectBlend(this.item, fullyInIdle)
+    this.blend = duration > 0 ? { from: this.source(), start: t, duration, ease: linear } : null
+    this.action = { clip, kind, start: t }
+  }
+
+  /** Drops the inspect or swing playing and any blend; the idle goes on as it was. */
+  stop(): void {
+    this.action = null
+    this.blend = null
+  }
+
+  /** The pose at `t` (not before the last one asked for). */
+  pose(t: number): ViewmodelPose {
+    const action = this.action
+    if (action && t >= action.start + action.clip.duration) {
+      const end = action.start + action.clip.duration
+      const last = this.sample(action.clip, action.clip.duration)
+      this.action = null
+      this.idle.restart(end)
+      const inspect = action.kind === 'inspect'
+      this.blend = { from: () => last, start: end, duration: inspect ? INSPECT_RETURN : ATTACK_RETURN, ease: inspect ? inOutQuad : linear }
+    }
+    const target = this.action ? this.sample(this.action.clip, t - this.action.start) : this.idle.pose(t)
+    const blend = this.blend
+    if (!blend) return target
+    const p = (t - blend.start) / blend.duration
+    if (p >= 1) { this.blend = null; return target }
+    return blendPose(blend.from(t), target, blend.ease(Math.max(0, p)))
+  }
+}
