@@ -664,8 +664,10 @@ assets come from R2. Steps, in the Cloudflare dashboard, by hand:
    `https://view.combo.skin/combo?knife=507&knife_paint=415&knife_float=0.01&knife_seed=1&gloves=5034&gloves_paint=10033&gloves_float=0.15&gloves_seed=269`
    shows the reference combo, and the response has the `Content-Security-Policy` from `_headers`.
 
-`_headers` is in the build's output (`dist/_headers`); Pages serves `index.html` for `/combo` (there's no `404.html`,
-so it runs as a single-page app). The alternative, uploading with wrangler from a Mac, works the same but needs wrangler
+`_headers` is in the build's output (`dist/_headers`); Pages serves `index.html` for `/combo` (there's no
+top-level `404.html`, so it runs as a single-page app). A missing file under `/assets/` is an uncached 404, from the
+build's `assets/404.html`: before, it got `index.html` as a 200, which the edge could keep for a year when a script was
+asked for while a deploy was spreading. The alternative, uploading with wrangler from a Mac, works the same but needs wrangler
 installed and a deploy by hand after each merge.
 
 #### Left

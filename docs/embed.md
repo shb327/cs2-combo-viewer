@@ -315,7 +315,8 @@ The hosted viewer sends (`viewer/public/_headers`, Cloudflare Pages' format; `vi
   itself and `https://assets.combo.skin`, no plugins, no forms.
 - `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, a `Permissions-Policy` that
   turns off camera, microphone, location, USB and payment.
-- `Cache-Control: public, max-age=31536000, immutable` on `/assets/*` (the build's hashed scripts and styles).
+- `Cache-Control: public, max-age=31536000, immutable` on `/assets/*` (the build's hashed scripts and styles). A file
+  that isn't there is a 404 with `Cache-Control: no-store` (the build's `assets/404.html`).
 - `X-Robots-Tag: noindex` on the `*.pages.dev` address only (a host rule in `_headers`), so search engines index
   `view.combo.skin` and not the Pages address.
 
