@@ -22,6 +22,25 @@ function publicWithoutAssets(): Plugin {
   }
 }
 
+/**
+ * assets/404.html in the build: Cloudflare Pages answers a missing file with the nearest 404.html above it, as an
+ * uncached 404. Without it a file asked for while a deploy spreads got index.html as a 200, kept for a year by the
+ * /assets/* rule in public/_headers. There must be no 404.html at the top: page links rely on Pages serving index.html.
+ */
+function assetsNotFound(): Plugin {
+  return {
+    name: 'assets-not-found',
+    apply: 'build',
+    generateBundle() {
+      this.emitFile({
+        type: 'asset',
+        fileName: 'assets/404.html',
+        source: '<!doctype html>\n<html lang="en">\n<head><meta charset="utf-8"><title>Not found</title></head>\n<body>Not found</body>\n</html>\n',
+      })
+    },
+  }
+}
+
 /** Where the extracted assets live on this machine (outside the repo); the dev server serves them at /assets/. */
 const DEFAULT_ASSET_DIR = 'C:/cs2-data/extracted/web'
 
@@ -87,7 +106,7 @@ const { version } = JSON.parse(readFileSync('package.json', 'utf8')) as { versio
 
 export default defineConfig(({ mode }) => ({
   define: { __APP_VERSION__: JSON.stringify(version) },
-  plugins: [react(), tailwindcss(), localAssets(loadEnv(mode, process.cwd(), '').CS2_ASSET_DIR || DEFAULT_ASSET_DIR), publicWithoutAssets(), previewHeaders()],
+  plugins: [react(), tailwindcss(), localAssets(loadEnv(mode, process.cwd(), '').CS2_ASSET_DIR || DEFAULT_ASSET_DIR), publicWithoutAssets(), assetsNotFound(), previewHeaders()],
   resolve: { alias: { '@': path.resolve(import.meta.dirname, 'src') } },
   server: { port: 5320, strictPort: true, host: '127.0.0.1' },
   preview: { port: 5321, strictPort: true, host: '127.0.0.1' },
