@@ -1275,9 +1275,12 @@ one value.)
   found from the graph whose clips include the knife's idle ([asset-format.md](asset-format.md)). 17 clips, 1.57 MB
   (62 to 240 KB each; Classic and Butterfly the longest, about 4 s), about 0.28 MB compressed.
 - [x] The viewer (`lib/viewer/knife-idle.ts`): one move after a random 3 to 6 breathing loops, starting only at a loop
-  boundary, blended in and out over 0.2 s; the breathing restarts where the move's blend out begins. **The wait,
-  `IDLE_MOVE_WAIT_LOOPS`, is chosen by eye, not from the game files** (the game's timing is in its code); it may be
-  timed in the game later. A move due while the page was hidden is skipped, not joined halfway.
+  boundary, blended in and out over 0.2 s; the breathing restarts where the move's blend out begins. The first move
+  after the knife appears waits only 1 or 2 loops (2 to 4 s), counted from the knife's first frame, where the breathing
+  starts; if the moves arrive after that, it plays at the next loop's end. An inspect or a swing sets the wait back to
+  3 to 6. **The waits, `IDLE_MOVE_WAIT_LOOPS` and `IDLE_MOVE_FIRST_WAIT_LOOPS`, are chosen by eye, not from the game
+  files** (the game's timing is in its code); they may be timed in the game later. A move due while the page was hidden
+  is skipped, not joined halfway.
 - [x] Inspects and swings take over from breathing or a move with the table's blends; the idle starts again from the
   clip's end.
 - [x] **Changed from before:** an inspect used to snap in, and every inspect and swing snapped back to the idle's first

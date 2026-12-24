@@ -16,6 +16,9 @@ import type { BonePose, InspectClip, ViewmodelPose } from './firstperson'
  */
 export const IDLE_MOVE_WAIT_LOOPS: readonly [number, number] = [3, 6]
 
+/** The same for the first move after the knife appears: sooner, so it is seen without a long wait. Also chosen by eye. */
+export const IDLE_MOVE_FIRST_WAIT_LOOPS: readonly [number, number] = [1, 2]
+
 /** Breathing → move and move → breathing (Idle/SM's IdleBreaker transition and its State Completed one): 0.2 s, linear. */
 export const IDLE_MOVE_BLEND = 0.2
 
@@ -77,16 +80,18 @@ type Sample = (clip: InspectClip, time: number) => ViewmodelPose
 const wrap = (t: number, d: number) => ((t % d) + d) % d
 
 /**
- * The Idle state: the breathing loop and its moves. It starts with the breathing at time 0 of the clock (as the
- * viewer's plain loop did), so until the first move the pose is the same as before.
+ * The Idle state: the breathing loop and its moves. The breathing starts with the first pose asked for (the knife
+ * appearing), so the first move's wait is whole loops from there.
  */
 export class KnifeIdle {
   /** The moves to choose from (fetched after the knife is drawn; none: it only breathes). */
   moves: InspectClip[] = []
   /** Off: only the breathing (reduced motion). A move playing finishes. */
   movesOn = true
-  /** Where the breathing's time 0 is. */
-  private origin = 0
+  /** Where the breathing's time 0 is (null until the first pose). */
+  private origin: number | null = null
+  /** The knife just appeared: no move, inspect or swing yet, so the next move has the short wait. */
+  private first = true
   /** When the next move starts (a loop's end), or null while none is due yet. */
   private next: number | null = null
   private move: { clip: InspectClip; start: number } | null = null
@@ -103,6 +108,7 @@ export class KnifeIdle {
   /** The Idle state entered again at `t` (after an inspect or a swing): the breathing from its start, a new wait. */
   restart(t: number): void {
     this.origin = t
+    this.first = false
     this.move = null
     this.next = null
   }
@@ -112,21 +118,27 @@ export class KnifeIdle {
     return this.move !== null
   }
 
-  /** The next move's start: after a random number of loops (IDLE_MOVE_WAIT_LOOPS), counted from the loop playing at `t`. */
+  /**
+   * The next move's start: after a random number of loops (IDLE_MOVE_WAIT_LOOPS), counted from the loop playing at `t`.
+   * The first move's (IDLE_MOVE_FIRST_WAIT_LOOPS) count from the knife appearing; if they have passed when the moves
+   * arrive, it starts at the next loop's end.
+   */
   private schedule(t: number): number {
-    const d = this.breath.duration
-    const [lo, hi] = IDLE_MOVE_WAIT_LOOPS
+    const d = this.breath.duration, origin = this.origin ?? t
+    const [lo, hi] = this.first ? IDLE_MOVE_FIRST_WAIT_LOOPS : IDLE_MOVE_WAIT_LOOPS
     const loops = lo + Math.floor(this.random() * (hi - lo + 1))
-    return this.origin + (Math.floor((t - this.origin) / d + 1e-6) + loops) * d
+    const done = Math.floor((t - origin) / d + 1e-6)
+    return origin + (this.first ? Math.max(loops, done + 1) : done + loops) * d
   }
 
   private breathing(t: number): ViewmodelPose {
-    return this.sample(this.breath, wrap(t - this.origin, this.breath.duration))
+    return this.sample(this.breath, wrap(t - (this.origin ?? t), this.breath.duration))
   }
 
   /** The pose at `t` (not before the last one asked for). */
   pose(t: number): ViewmodelPose {
     const d = this.breath.duration
+    this.origin ??= t
     if (this.move && t >= this.move.start + this.move.clip.duration) {
       // The move done: the breathing came back from its start IDLE_MOVE_BLEND before the move's end.
       this.origin = this.move.start + this.move.clip.duration - Math.min(IDLE_MOVE_BLEND, this.move.clip.duration)
@@ -140,6 +152,7 @@ export class KnifeIdle {
         if (t >= this.next) {
           const start = this.next
           this.next = null
+          this.first = false
           // Late by more than a frame or so (the page was hidden): wait again from here instead of a move half over.
           if (t - start < 0.25) this.move = { clip: this.moves[Math.floor(this.random() * this.moves.length)], start }
         }
