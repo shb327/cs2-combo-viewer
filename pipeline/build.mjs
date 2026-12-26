@@ -124,7 +124,7 @@ const ATTACK_CLIPS = ['light_miss1', 'light_miss2', 'heavy_miss1']
 /**
  * Each knife's first-person clips. Its viewmodel animations sit in a folder named as its model's
  * (weapons/models/knife/knife_m9/… → animation/anims/viewmodel/knife/knife_m9/): the first idle (idle1_<x>, else
- * idle_<x>), the first inspect (lookat01_<x>), the swings (ATTACK_CLIPS) and the idle moves (below).
+ * idle_<x>), the first inspect (lookat01_<x>), the swings (ATTACK_CLIPS), and the idle moves and the inspects to choose from (below).
  */
 const firstPerson = {}
 for (const { def } of knives) {
@@ -137,7 +137,7 @@ for (const { def } of knives) {
   if (!idle) { fail(def.name, null, 'clips', `no idle clip in ${dir}`); continue }
   const attacks = ATTACK_CLIPS.filter((a) => has(`${a}_${suffix}`)).map((name) => ({ name, clip: `${name}_${suffix}` }))
   for (const a of ATTACK_CLIPS) if (!attacks.some((x) => x.name === a)) fail(def.name, null, 'clips', `no ${a} clip in ${dir}`)
-  firstPerson[def.name] = { dir, suffix, idle, inspect, attacks, moves: [] }
+  firstPerson[def.name] = { dir, suffix, idle, inspect, attacks, moves: [], inspects: [] }
 }
 const clipPath = (item, clip) => `${firstPerson[item].dir}${clip}.vnmclip`
 
@@ -147,9 +147,15 @@ const clipPath = (item, clip) => `${firstPerson[item].dir}${clip}.vnmclip`
  * for the Butterfly, Karambit and Talon) has a state machine actions/Idle/SM: the state Idle loops idle1, and
  * IdleBreaker's Parameterized Clip Selector picks idle1, idle2 or idle3 by idle_variation. A knife's graph is the one
  * whose clips include its breathing idle. Bowie, Falchion and Shadow Daggers wire only idle1 there: no moves.
+ *
+ * And its inspects: the clips the selector of its Inspect state chooses from by inspect_variation (lookat01, lookat02,
+ * lookat03), with their weights (none set: equal). The Butterfly, Karambit and Talon have that state in their own
+ * graph, the others in viewmodel_inspects.vnmgraph+<knife>.vnmgraph; it is the graph whose clips include lookat01,
+ * the knife's own first (the Talon has a variation of the shared one too, with other weights, that its own doesn't use).
+ * inspect0 and inspect1 are the same state twice (the graph restarts from one into the other).
  */
 {
-  const graphs = [...FILES].filter((f) => /^animation\/graphs\/viewmodel\/viewmodel_knife[^/]*\.vnmgraph_c$/.test(f)).map(strip)
+  const graphs = [...FILES].filter((f) => /^animation\/graphs\/viewmodel\/viewmodel_(knife|inspects)[^/]*\.vnmgraph_c$/.test(f)).map(strip)
   const r = extract(graphs.map((p) => ({ kind: 'kv', path: p, out: workFile(p, '.json') })), path.join(WORK, 'jobs-graphs'))
   const docs = []
   for (const p of graphs) {
@@ -168,9 +174,22 @@ const clipPath = (item, clip) => `${firstPerson[item].dir}${clip}.vnmclip`
       if (clip === c.idle || c.moves.some((m) => m.clip === clip)) continue
       c.moves.push({ name: clip.replace(new RegExp(`_${c.suffix}$`), ''), clip })
     }
+    if (!c.inspect) continue
+    const isInspect = (g) => (n, i) => /(^|\/)Inspect\/inspect0\/(SM\/Default\/)?[^/]+$/.test(g.m_nodePaths[i]) && /^CNmParameterizedClipSelectorNode/.test(n._class)
+    const inspects = [graph, ...docs].find((g) => (g.m_resources ?? []).includes(clipPath(item, c.inspect)) && g.m_nodes.some(isInspect(g)))
+    if (!inspects) { fail(item, null, 'clips', `no graph chooses ${clipPath(item, c.inspect)}`); continue }
+    const choice = inspects.m_nodes.find(isInspect(inspects))
+    choice.m_optionNodeIndices.forEach((o, i) => {
+      const res = inspects.m_resources[inspects.m_nodes[o]?.m_nDataSlotIdx]
+      const weight = choice.m_bHasWeightsSet ? choice.m_optionWeights[i] : 1
+      if (!weight || !res?.startsWith(c.dir) || !FILES.has(res + '_c')) return
+      const clip = path.posix.basename(res, '.vnmclip')
+      c.inspects.push({ name: clip.replace(new RegExp(`_${c.suffix}$`), ''), clip, weight })
+    })
+    if (c.inspects[0]?.clip !== c.inspect) { fail(item, null, 'clips', `its graph's first inspect isn't ${c.inspect}`); c.inspects = [] }
   }
 }
-const clips = Object.entries(firstPerson).flatMap(([item, c]) => [c.idle, c.inspect, ...c.attacks.map((a) => a.clip), ...c.moves.map((m) => m.clip)].filter(Boolean).map((x) => clipPath(item, x)))
+const clips = Object.entries(firstPerson).flatMap(([item, c]) => [c.idle, c.inspect, ...c.attacks.map((a) => a.clip), ...c.moves.map((m) => m.clip), ...c.inspects.map((i) => i.clip)].filter(Boolean).map((x) => clipPath(item, x)))
 const kvFiles = new Map()
 /** Loads KV3 files; returns the ones that failed, with their errors. */
 const loadKv = (paths, round) => {
@@ -618,7 +637,7 @@ for (const a of agents) {
 written.push(writeJson('agents.json', agentIndex))
 
 // First person: the knife's pose (its idle's first frame), its inspect, its own skeleton and bind, and the glove skeletons.
-const fp = { index: {}, inspect: {}, idle: {}, attack: {}, idleMoves: {} }
+const fp = { index: {}, inspect: {}, idle: {}, attack: {}, idleMoves: {}, choices: {} }
 const weaponSkeletons = {}, weaponBinds = {}
 for (const [item, c] of Object.entries(firstPerson)) {
   const def = itemDef(item)
@@ -657,6 +676,14 @@ for (const [item, c] of Object.entries(firstPerson)) {
     written.push(writeJson(`firstperson/inspect/${item}.json`, asClip(inspect, c.inspect)))
     fp.inspect[item] = `${item}.json`
   }
+  // The first inspect is the one above; a knife with only that one needs no choices.
+  if (c.inspects.length > 1) {
+    for (const i of c.inspects.slice(1)) {
+      const clip = readJson(workFile(clipPath(item, i.clip), '.json'))
+      written.push(writeJson(`firstperson/inspect/${item}/${i.name}.json`, asClip(clip, i.clip)))
+    }
+    fp.choices[item] = c.inspects.map((i, n) => ({ name: i.name, file: n === 0 ? `${item}.json` : `${item}/${i.name}.json`, weight: i.weight }))
+  }
   for (const a of c.attacks) {
     const clip = readJson(workFile(clipPath(item, a.clip), '.json'))
     written.push(writeJson(`firstperson/attack/${item}/${a.name}.json`, asClip(clip, a.clip)))
@@ -680,6 +707,9 @@ written.push(writeJson('firstperson/arms_models.json', armsModels))
 written.push(writeJson('firstperson/attack_index.json', fp.attack))
 // The idle moves: { [item]: { name, file }[] }, the files under firstperson/idle_moves/ (knives without moves left out).
 written.push(writeJson('firstperson/idle_moves_index.json', fp.idleMoves))
+// The inspects to choose from: { [item]: { name, file, weight }[] }, the files under firstperson/inspect/, lookat01 first
+// (knives with only that one left out).
+written.push(writeJson('firstperson/inspect_choices.json', fp.choices))
 written.push(writeJson('agent_patches.json', {}))
 const firstGlove = Object.values(armsModels)[0]
 if (firstGlove) written.push(writeJson('firstperson/arms.json', firstGlove))
