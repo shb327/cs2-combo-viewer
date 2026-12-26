@@ -79,7 +79,7 @@ between after a lost GPU context. A newer request supersedes an older one: the o
 | Command | Fields | Does |
 | --- | --- | --- |
 | `cs3d:load` | `id`, `combo` (the parameters above as an object, numbers or strings), `view` (optional), `map` (version 2, optional: left out, the default map) | Shows another combo in the same iframe, without a reload. While it loads, the last frame stays on screen |
-| `cs3d:inspect` | `id` | Plays the knife's inspect from the start (first person) |
+| `cs3d:inspect` | `id` | Plays one of the knife's inspects (first person); ignored while one plays, as the game ignores F (see "Inspects") |
 | `cs3d:attack` | `id`, `attack` (`light` or `heavy`) | Version 2: plays the knife's light swing (the game's primary attack) or heavy swing (secondary attack) from its start, in first person. An attack the knife has no animation for is ignored; any other value is `cs3d:error` `bad-params` with `kept: true` (the combo stays) |
 | `cs3d:setView` | `id`, `view` (`fp` or `orbit`) | Changes the view, reloading the combo in it |
 | `cs3d:getState` | `id` | Asks for `cs3d:state` |
@@ -151,10 +151,21 @@ send({ type: 'cs3d:load', id: 'm1', combo, map: 'de_dust2' })             // not
 send({ type: 'cs3d:load', id: 'a3', combo: { ...combo, agent: 4619 } })  // its files fail: → error { code: 'assets-unavailable', kept: true, retryable: true }
 ```
 
+### Inspects
+
+`cs3d:inspect` does what F does in the game, and F with `input=game` the same:
+
+- While an inspect plays it does nothing, to the inspect's end. During a swing or an idle move it starts at once.
+- Each time it plays one of the knife's inspects at random, with the weights in the game's graphs. Ten knives have more
+  than one (the Butterfly three, the others two); the rest always play the same one. The other clips are fetched after
+  the knife is drawn; until then, or with an asset release that doesn't have them, it is always the first.
+
+Nothing is posted back, whether it played or not. To end an inspect early, play a swing; with `input=game`, R ends it.
+
 ### Attacks
 
 `cs3d:attack { id, attack: 'light' | 'heavy' }` plays a swing in first person, from its start, as the game's primary
-(light) and secondary (heavy) attacks do. Any new action, the inspect included, cuts the one playing, as in the game.
+(light) and secondary (heavy) attacks do. A swing cuts whatever plays, an inspect included, as in the game.
 `cs3d:loaded`'s `actions` lists what is built for the knife drawn (every knife in the catalog has all three:
 `['inspect', 'light', 'heavy']`); a page offers only those. Nothing is posted back for a swing.
 
@@ -175,13 +186,15 @@ send({ type: 'cs3d:attack', id: 's4', attack: 'kick' })   // → error { code: '
 
 With `input=game` in the URL, in first person:
 
-- A **left click** on the view plays the light swing, a **right click** the heavy swing (no context menu), **F** the
-  inspect, each from its start, cutting what plays. A swing the knife has no animation for does nothing. Holding F
-  doesn't repeat it.
+- A **left click** on the view plays the light swing, a **right click** the heavy swing (no context menu), **F** an
+  inspect (see "Inspects": ignored while one plays). A swing starts from its start, cutting what plays; one the knife
+  has no animation for does nothing. Holding F doesn't repeat it.
+- **R** ends the inspect playing: the knife goes back to its idle over 0.3 s, and the next F starts a new inspect. At
+  any other time it does nothing (a knife has no reload animation).
 - Only the mouse: **touch and pen do nothing**.
 - The mouse never turns or zooms the view (in the orbit view either), and the pointer is never locked. Moving it over
   the view doesn't move the hands either: they breathe as in the game but don't lean toward the pointer.
-- A click gives the embed's document the keyboard's focus, so F works after it.
+- A click gives the embed's document the keyboard's focus, so F and R work after it.
 - **Escape** isn't acted on in the embed: it posts `cs3d:key { id: null, key: 'Escape' }` to the parent (to its
   origin only, as every event), so the page can close its window. No other key is forwarded.
 
