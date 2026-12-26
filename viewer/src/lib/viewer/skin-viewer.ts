@@ -166,7 +166,7 @@ export class SkinViewer {
    * A first-person knife as its graph plays it, live: the breathing with its idle moves, and the inspect and swings
    * blending in and out (knife-idle.ts). Not used while the pose is held still (`setStillTime`): that is the plain loop.
    */
-  private knife: { item: string; actions: KnifeActions; movesAsked: boolean } | null = null
+  private knife: { item: string; actions: KnifeActions; movesAsked: boolean; inspectsAsked: boolean } | null = null
   /** The time (ms) the last frame was drawn for: the clock the knife's actions start on. */
   private frameTime = 0
   /** The visitor asked for less motion: the knife breathes without its idle moves. */
@@ -357,7 +357,7 @@ export class SkinViewer {
     weapon.matrixAutoUpdate = false
     rig.weapon = weapon
     this.fpRig = rig
-    this.knife = idleLoop ? { item: name, actions: new KnifeActions(name, idleLoop, samplePose), movesAsked: false } : null
+    this.knife = idleLoop ? { item: name, actions: new KnifeActions(name, idleLoop, samplePose), movesAsked: false, inspectsAsked: false } : null
     if (this.knife) this.knife.actions.idle.movesOn = !this.reducedMotion?.matches
     /** A newly drawn knife's light swings start from the first. */
     this.attackNext = 0
@@ -510,13 +510,18 @@ export class SkinViewer {
     return !!this.fpRig?.inspect
   }
 
-  /** Plays the first-person weapon's inspect animation (from the start, if it was already playing). */
+  /** Plays the first-person weapon's inspect animation. A knife's own rule: ignored while one plays, and one of its inspects at random. */
   inspect(): void {
     if (!this.fpRig?.inspect) return
     if (this.playKnife(this.fpRig.inspect, 'inspect')) return
     this.inspectClips = [this.fpRig.inspect]
     if (this.fpRig.weapon) this.fpRig.weapon.visible = true
     this.inspectStart = performance.now()
+  }
+
+  /** Ends the knife's inspect, back to its idle (R in the game). Nothing if none is playing. */
+  cancelInspect(): void {
+    this.knife?.actions.cancelInspect(this.frameTime / 1000)
   }
 
   /** Whether first person can look at its skin gloves (the glove inspect). */
@@ -542,12 +547,14 @@ export class SkinViewer {
   private playKnife(clip: InspectClip, kind: 'inspect' | 'attack'): boolean {
     const knife = this.knife, rig = this.fpRig
     if (!knife || !rig || this.stillTime !== null) return false
+    if (kind === 'inspect' && knife.actions.playing === 'inspect') return true
     /** Over the look at the gloves: no blend from it (the knife comes back into the hand at once, as before). */
     const cut = this.inspectStart !== null
     this.inspectStart = null
     this.inspectClips = null
     if (rig.weapon) rig.weapon.visible = true
-    knife.actions.play(clip, kind, this.frameTime / 1000, cut)
+    if (kind === 'inspect') knife.actions.inspect(clip, this.frameTime / 1000, cut)
+    else knife.actions.play(clip, kind, this.frameTime / 1000, cut)
     return true
   }
 
@@ -559,6 +566,10 @@ export class SkinViewer {
     if (!knife.movesAsked && knife.actions.idle.movesOn) {
       knife.movesAsked = true
       void this.loadIdleMoves(knife)
+    }
+    if (!knife.inspectsAsked) {
+      knife.inspectsAsked = true
+      void this.loadInspects(knife, rig.inspect)
     }
     poseRig(rig.parts, handIK(knife.actions.pose(now / 1000)), rig.weapon, rig.bind)
   }
@@ -575,6 +586,21 @@ export class SkinViewer {
       const moves = await Promise.all((index[knife.item] ?? []).map((m) => json<InspectClip>(base + 'idle_moves/' + m.file)))
       if (this.knife === knife) knife.actions.idle.moves = moves
     } catch { /* no moves: it breathes */ }
+  }
+
+  /**
+   * Fetches the knife's other inspects (firstperson/inspect_choices.json), once its live idle starts. An asset release
+   * without them (or a knife with one inspect) always plays `first`, the one loaded with the knife.
+   */
+  private async loadInspects(knife: NonNullable<SkinViewer['knife']>, first: InspectClip | null | undefined): Promise<void> {
+    if (!first) return
+    const base = this.loader.firstPersonBase
+    try {
+      const res = await fetch(base + 'inspect_choices.json')
+      const index = res.ok ? (await res.json()) as Record<string, { name: string; file: string; weight: number }[]> : {}
+      const choices = await Promise.all((index[knife.item] ?? []).map(async (c, i) => ({ clip: i === 0 ? first : await json<InspectClip>(base + 'inspect/' + c.file), weight: c.weight })))
+      if (this.knife === knife) knife.actions.inspects = choices
+    } catch { /* only the first one */ }
   }
 
   /** Poses the animated idle at `now` (ms), looping. */

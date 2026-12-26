@@ -247,6 +247,9 @@ export class ComboRunner {
 
   inspect(): void { this.viewer?.inspect() }
 
+  /** Ends the knife's inspect, back to its idle. */
+  cancelInspect(): void { this.viewer?.cancelInspect() }
+
   /** The knife's actions built for the combo drawn: its inspect and swings (none outside first person). */
   get actions(): ('inspect' | 'light' | 'heavy')[] {
     const v = this.viewer

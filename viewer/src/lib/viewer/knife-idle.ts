@@ -131,6 +131,14 @@ export class KnifeIdle {
     return origin + (this.first ? Math.max(loops, done + 1) : done + loops) * d
   }
 
+  /** A copy that goes on from here on its own: the loop or move playing now, and no new moves. */
+  fork(): KnifeIdle {
+    const copy = new KnifeIdle(this.breath, this.sample, this.random)
+    copy.origin = this.origin
+    copy.move = this.move
+    return copy
+  }
+
   private breathing(t: number): ViewmodelPose {
     return this.sample(this.breath, wrap(t - (this.origin ?? t), this.breath.duration))
   }
@@ -171,6 +179,9 @@ export class KnifeIdle {
   }
 }
 
+/** An inspect the knife's graph chooses from, and its share of the choices (`inspect_variation`'s weights). */
+export interface InspectChoice { clip: InspectClip; weight: number }
+
 /** What feeds a pose at a time: a clip playing, the idle, or a blend of them. */
 type Source = (t: number) => ViewmodelPose
 
@@ -180,15 +191,19 @@ type Source = (t: number) => ViewmodelPose
  */
 export class KnifeActions {
   readonly idle: KnifeIdle
+  /** The inspects to choose from (fetched after the knife is drawn; none: the one `inspect` is given). */
+  inspects: InspectChoice[] = []
   private action: { clip: InspectClip; kind: 'inspect' | 'attack'; start: number } | null = null
   private blend: { from: Source; start: number; duration: number; ease: (x: number) => number } | null = null
 
   private readonly item: string
   private readonly sample: Sample
+  private readonly random: () => number
 
   constructor(item: string, breath: InspectClip, sample: Sample, random: () => number = Math.random) {
     this.item = item
     this.sample = sample
+    this.random = random
     this.idle = new KnifeIdle(breath, sample, random)
   }
 
@@ -197,10 +212,13 @@ export class KnifeActions {
     return this.action?.kind ?? null
   }
 
-  /** The current pose's source, frozen as it is now (an action or a blend in progress), for a blend away from it. */
+  /**
+   * What plays now (an action, the idle or a blend in progress), going on by itself for a blend away from it: the idle
+   * as a copy, so that starting the Idle state again doesn't jump in a blend still showing it.
+   */
   private source(): Source {
-    const action = this.action, blend = this.blend
-    const target: Source = action ? (t) => this.sample(action.clip, Math.min(t - action.start, action.clip.duration)) : (t) => this.idle.pose(t)
+    const action = this.action, blend = this.blend, idle = action ? null : this.idle.fork()
+    const target: Source = action ? (t) => this.sample(action.clip, Math.min(t - action.start, action.clip.duration)) : (t) => idle!.pose(t)
     if (!blend) return target
     return (t) => {
       const p = (t - blend.start) / blend.duration
@@ -217,6 +235,40 @@ export class KnifeActions {
     const duration = cut || kind === 'attack' ? ATTACK_BLEND : inspectBlend(this.item, fullyInIdle)
     this.blend = duration > 0 ? { from: this.source(), start: t, duration, ease: linear } : null
     this.action = { clip, kind, start: t }
+  }
+
+  /**
+   * The inspect key (F) at `t`: one of the knife's inspects at random by their weights (`only` while there are none to
+   * choose from). Ignored while an inspect plays, to its end, as in the game.
+   * @param cut as in `play`
+   * @returns whether an inspect started
+   */
+  inspect(only: InspectClip, t: number, cut = false): boolean {
+    if (this.playing === 'inspect') return false
+    this.play(this.choose(only), 'inspect', t, cut)
+    return true
+  }
+
+  private choose(only: InspectClip): InspectClip {
+    let left = this.random() * this.inspects.reduce((sum, i) => sum + i.weight, 0)
+    for (const { clip, weight } of this.inspects) {
+      if (left < weight) return clip
+      left -= weight
+    }
+    return only
+  }
+
+  /**
+   * The reload key (R) at `t`: a knife has no reload, but it ends the inspect playing, back to the idle with the
+   * inspect's usual blend, and the next F starts a new one. Nothing at any other time.
+   * @returns whether there was an inspect to end
+   */
+  cancelInspect(t: number): boolean {
+    if (this.playing !== 'inspect') return false
+    this.blend = { from: this.source(), start: t, duration: INSPECT_RETURN, ease: inOutQuad }
+    this.action = null
+    this.idle.restart(t)
+    return true
   }
 
   /** Drops the inspect or swing playing and any blend; the idle goes on as it was. */
