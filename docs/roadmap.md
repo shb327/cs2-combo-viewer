@@ -1309,8 +1309,8 @@ On the PC, the branch's dev build with a local asset build, headless Chrome on a
 
 ## Knife inspect input (branch `knife-inspect-input`)
 
-Status: **built, not released** (needs a new asset release for the other inspects). Before, F restarted the inspect at
-every press and always played `lookat01`.
+Status: **built; its assets are live** (release `e80370d7ea51`), the viewer goes out when the branch is merged. Before, F
+restarted the inspect at every press and always played `lookat01`.
 
 **What the game does.** The clips, weights and blends are from the game's files (1.41.9.5). Which key does what is in
 the game's code, so F and R were checked by hand in the game.
