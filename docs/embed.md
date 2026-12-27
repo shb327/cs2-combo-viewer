@@ -189,8 +189,10 @@ With `input=game` in the URL, in first person:
 - A **left click** on the view plays the light swing, a **right click** the heavy swing (no context menu), **F** an
   inspect (see "Inspects": ignored while one plays). A swing starts from its start, cutting what plays; one the knife
   has no animation for does nothing. Holding F doesn't repeat it.
-- **R** ends the inspect playing: the knife goes back to its idle over 0.3 s, and the next F starts a new inspect. At
-  any other time it does nothing (a knife has no reload animation).
+- **R** ends the inspect playing: it plays on for 0.4 s, then the knife goes back to its idle over 0.3 s. **F within
+  those 0.4 s** starts an inspect again over the pose on screen, without the idle in between; where the inspect's clip
+  doesn't allow that (parts of some knives' clips, such as the Karambit's first 0.57 s), it goes on instead. At any
+  other time R does nothing (a knife has no reload animation).
 - Only the mouse: **touch and pen do nothing**.
 - The mouse never turns or zooms the view (in the orbit view either), and the pointer is never locked. Moving it over
   the view doesn't move the hands either: they breathe as in the game but don't lean toward the pointer.

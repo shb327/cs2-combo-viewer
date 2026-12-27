@@ -1315,11 +1315,10 @@ restarted the inspect at every press and always played `lookat01`.
 **What the game does.** The clips, weights and blends are from the game's files (1.41.9.5). Which key does what is in
 the game's code, so F and R were checked by hand in the game.
 
-- **F during an inspect is ignored**, to its end (checked in the game). The graph could restart it (`action_reset` with
-  `action_inspect`, into a twin state), but the key doesn't.
-- **R ends the inspect** (checked in the game): back to the normal hold, by the graph's inspect → idle blend, 0.3 s
-  InOutQuad. No knife graph has a reload and no knife a reload clip, so R does nothing else. The next F is a new
-  inspect: over the "otherwise" blend of the table above while still returning, else the "fully in Idle" one.
+- **F during an inspect is ignored**, to its end (checked in the game). The graph can restart it (`action_reset` with
+  `action_inspect`, into a twin state): F does that only after R.
+- **R ends the inspect, later** (corrected on branch `knife-reload-inspect`, see "R then F" below; first built as an
+  immediate return). No knife graph has a reload and no knife a reload clip.
 - **Each inspect is chosen again** by `inspect_variation`, at random (seen in the game on the Butterfly, F alone).
   Weights 2:1 for `lookat01` and `lookat02`, 2:1:1 on the Butterfly (`lookat03`), none set on the Talon (equal here).
   Bayonet, Bowie, Flip, Gut, Huntsman, Karambit, Kukri, M9, Navaja and Shadow Daggers have only `lookat01`.
@@ -1342,6 +1341,37 @@ the game's code, so F and R were checked by hand in the game.
 - An older release (404 on `inspect_choices.json`): always `lookat01`, no error. Capture fetches none of it.
 - Unit tests (`test/knife-idle.test.mjs`): F during an inspect and a swing, R, R then F's blends, quick R and F without a
   jump, the choice by weight.
+
+## Knife inspect: R then F (branch `knife-reload-inspect`)
+
+Status: **built, not released**. No new clips, no asset release: an older one works the same. Before, R blended back to
+the idle at once, so R and F pressed quickly over and over hung near the idle.
+
+- **R** has nothing of its own to trigger: Inspect goes to Idle only on `action_idle` or no action (0.3 s InOutQuad).
+  The inspect **plays on for 0.4 s** (`RELOAD_HOLD`), then goes back. When the action changes is in the game's code, so
+  **the 0.4 s is measured by eye, not from the files**.
+- **F within the 0.4 s** drops that return and **starts the inspect again over the pose on screen**, chosen again by
+  the weights: the graph's transition below. So the Bayonet and the M9 stay raised near the inspect's start, with the
+  left hand gone, while R and F are pressed over and over.
+- **Not inside the clip's `WPN_BLOCK_INSPECT` events**: there the inspect goes on (the return is dropped too, by eye).
+  Karambit 0 to 0.567 s, Butterfly `lookat01` 0.3 to 0.667 s, and parts of the Butterfly's other two, the Talon's two,
+  the Stiletto's `lookat01` and the Classic's `lookat02`. So the Karambit spins on and the Butterfly flips on.
+- F later, on the way back or in the idle: a new inspect, with the blends of the idle moves' table.
+
+| Restart | Shared graph | Karambit | Butterfly | Talon |
+| --- | --- | --- | --- | --- |
+| Blend, InOutQuad | 0.3 s | 0.2 s | 0.2 s | 0.2 s |
+| Starts in the clip at (`m_flTimeOffset`, read as seconds) | 0 | 0.15 | 0.071 | 0.1 |
+
+#### Checks
+
+- **Capture unchanged**: the worker's e2e (its 4 combos and the no-seeds combo, hosted release `e80370d7ea51`) from
+  `main` and this branch: all 13 PNGs byte-identical. `RENDER_REVISION` stays.
+- **Live**, real key presses: Bayonet, M9, Butterfly and Karambit in the embed (`input=game`), recorded at about 90
+  frames a second: F, R; F, R, F; R and F every 0.12 s. In the full viewer the M9 and the Karambit: F alone ignored,
+  R then F, R alone, R in the idle.
+- Unit tests (`test/knife-idle.test.mjs`): the 0.4 s and the return, R near the clip's end, each knife's restart, the
+  clips' blocked parts, a swing after R, R and F mashed.
 
 ## Phase 6 notes (from phase 5)
 
