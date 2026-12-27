@@ -166,3 +166,94 @@ test('Butterfly: inspect over 0.2 s even from a swing', () => {
   close(x(a.pose(1.6)), 75, 'half of 0.2 s')
   close(x(a.pose(1.7)), 100, 'the inspect alone')
 })
+
+const INSPECT2 = clip('lookat02', 200, 3)
+const INSPECT3 = clip('lookat03', 300, 5)
+
+test('F during an inspect does nothing, however late or often; after its end it starts one again', () => {
+  const a = new KnifeActions('weapon_knife_karambit', BREATH, sample, always(0))
+  a.pose(0)
+  assert.equal(a.inspect(INSPECT, 1), true)
+  for (const t of [1.1, 1.2, 1.3, 2, 3.5, 4.9]) {
+    a.pose(t)
+    assert.equal(a.inspect(INSPECT, t), false, `ignored at ${t}`)
+    if (t > 1.3) { close(x(a.pose(t)), 100, 'the inspect alone'); close(y(a.pose(t)), t - 1, 'going on from its start') }
+  }
+  a.pose(5.1)
+  assert.equal(a.playing, null, 'over')
+  assert.equal(a.inspect(INSPECT, 5.1), true, 'taken while blending back to the idle')
+})
+
+test('F during a swing starts the inspect; a swing cuts an inspect', () => {
+  const a = new KnifeActions('weapon_knife_karambit', BREATH, sample, always(0))
+  a.pose(0)
+  a.play(SWING, 'attack', 1)
+  assert.equal(a.inspect(INSPECT, 1.5), true)
+  a.play(SWING, 'attack', 3)
+  assert.equal(a.playing, 'attack')
+  close(x(a.pose(3)), 50, 'the swing at once')
+})
+
+test('R ends the inspect over 0.3 s InOutQuad, the breathing from its start; at other times it does nothing', () => {
+  const a = new KnifeActions('weapon_knife_m9_bayonet', BREATH, sample, always(0))
+  a.pose(0.5)
+  assert.equal(a.cancelInspect(0.5), false, 'in the idle')
+  close(y(a.pose(1)), 0.5, 'the breathing goes on')
+  a.play(SWING, 'attack', 1)
+  assert.equal(a.cancelInspect(1.2), false, 'in a swing')
+  assert.equal(a.playing, 'attack')
+  a.pose(3)
+  a.inspect(INSPECT, 3)
+  close(x(a.pose(4.5)), 100, 'the inspect alone')
+  assert.equal(a.cancelInspect(4.5), true)
+  assert.equal(a.playing, null)
+  close(x(a.pose(4.5)), 100, 'no jump')
+  close(x(a.pose(4.5 + 0.075)), 100 * (1 - inOutQuad(0.25)), 'a quarter of 0.3 s')
+  assert.equal(a.cancelInspect(4.6), false, 'already ending')
+  const back = a.pose(4.9)
+  close(x(back), 0, 'the idle')
+  close(y(back), 0.4, 'the breathing from its start at R')
+})
+
+test('R then F: a new inspect from its start, over 0.65 s within the return and 0.4 s once back in the idle', () => {
+  for (const [wait, blend] of [[0.1, 0.65], [0.5, 0.4]]) {
+    const a = new KnifeActions('weapon_knife_m9_bayonet', BREATH, sample, always(0))
+    a.pose(0)
+    a.inspect(INSPECT, 0)
+    a.pose(1)
+    a.cancelInspect(1)
+    const f = 1 + wait
+    a.pose(f)
+    assert.equal(a.inspect(INSPECT, f), true)
+    assert.ok(x(a.pose(f + blend - 0.01)) < 100, `still blending just before ${blend} s`)
+    close(x(a.pose(f + blend)), 100, `the inspect alone after ${blend} s`)
+    close(y(a.pose(f + blend)), blend, 'from its start')
+  }
+})
+
+test('R and F pressed quickly over and over never jump', () => {
+  const a = new KnifeActions('weapon_knife_m9_bayonet', BREATH, sample, always(0))
+  let last = a.pose(1.3), n = 0
+  for (let t = 1.3; t < 8; t += 1 / 60) {
+    const p = a.pose(t)
+    assert.ok(Math.abs(x(p) - x(last)) < 12, `x at ${t}: ${x(last)} to ${x(p)}`)
+    assert.ok(Math.abs(y(p) - y(last)) < 0.25, `time at ${t}: ${y(last)} to ${y(p)}`)
+    last = p
+    if (++n % 6 === 0) { if (n % 12) a.inspect(INSPECT, t); else a.cancelInspect(t) }
+  }
+})
+
+test('each inspect is one of the knife\'s, at random by their weights; without a list always the one it has', () => {
+  const pick = (r, inspects) => {
+    const a = new KnifeActions('weapon_knife_butterfly', BREATH, sample, always(r))
+    a.inspects = inspects
+    a.pose(0)
+    a.inspect(INSPECT, 0)
+    return x(a.pose(1))
+  }
+  const three = [{ clip: INSPECT, weight: 2 }, { clip: INSPECT2, weight: 1 }, { clip: INSPECT3, weight: 1 }]
+  assert.deepEqual([0, 0.49, 0.5, 0.74, 0.75, 0.999].map((r) => pick(r, three)), [100, 100, 200, 200, 300, 300])
+  const equal = [{ clip: INSPECT, weight: 1 }, { clip: INSPECT2, weight: 1 }]
+  assert.deepEqual([0, 0.49, 0.5, 0.999].map((r) => pick(r, equal)), [100, 100, 200, 200])
+  assert.deepEqual([0, 0.999].map((r) => pick(r, [])), [100, 100])
+})

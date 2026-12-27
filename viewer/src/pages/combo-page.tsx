@@ -312,6 +312,10 @@ export function ComboPage() {
       } else if (e.code === 'KeyF' && !e.repeat) {
         e.preventDefault()
         runner.current?.inspect()
+      } else if (e.code === 'KeyR' && !e.repeat) {
+        // The game's reload key: on a knife it only ends the inspect.
+        e.preventDefault()
+        runner.current?.cancelInspect()
       }
     }
     el?.addEventListener('pointerdown', onPointerDown)

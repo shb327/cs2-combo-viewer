@@ -36,7 +36,9 @@ export function useInspectActions(viewer: SkinViewer | null, selection: Selectio
     else viewer?.inspectGloves()
   }, [onGlovePage, viewer, agent])
 
-  useKeyShortcut('f', canInspect, inspect)
+  useKeyShortcut('f', canInspect, inspect, false)
+  /** The game's reload key: on a knife it only ends the inspect. */
+  useKeyShortcut('r', canInspect, useCallback(() => viewer?.cancelInspect(), [viewer]), false)
   useKeyShortcut('g', canInspectGloves, inspectGloves)
   /** Space holds fire like the mouse: a shot on press (not on key repeat), the automatic weapons keep firing until it is released. */
   const canFire = attacks.length > 0

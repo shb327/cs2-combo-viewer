@@ -1307,6 +1307,42 @@ On the PC, the branch's dev build with a local asset build, headless Chrome on a
 - **The app** (`/skin/…?fp=1`): an inspect during the Karambit's move (0.3 s in), a swing during the M9's.
 - Unit tests (`test/knife-idle.test.mjs`): the schedule, the blends, the late start, every knife's inspect blend.
 
+## Knife inspect input (branch `knife-inspect-input`)
+
+Status: **built; its assets are live** (release `e80370d7ea51`), the viewer goes out when the branch is merged. Before, F
+restarted the inspect at every press and always played `lookat01`.
+
+**What the game does.** The clips, weights and blends are from the game's files (1.41.9.5). Which key does what is in
+the game's code, so F and R were checked by hand in the game.
+
+- **F during an inspect is ignored**, to its end (checked in the game). The graph could restart it (`action_reset` with
+  `action_inspect`, into a twin state), but the key doesn't.
+- **R ends the inspect** (checked in the game): back to the normal hold, by the graph's inspect → idle blend, 0.3 s
+  InOutQuad. No knife graph has a reload and no knife a reload clip, so R does nothing else. The next F is a new
+  inspect: over the "otherwise" blend of the table above while still returning, else the "fully in Idle" one.
+- **Each inspect is chosen again** by `inspect_variation`, at random (seen in the game on the Butterfly, F alone).
+  Weights 2:1 for `lookat01` and `lookat02`, 2:1:1 on the Butterfly (`lookat03`), none set on the Talon (equal here).
+  Bayonet, Bowie, Flip, Gut, Huntsman, Karambit, Kukri, M9, Navaja and Shadow Daggers have only `lookat01`.
+
+- [x] The build: `firstperson/inspect_choices.json` and 11 clips, 3.24 MB, about 0.84 MB compressed
+  ([asset-format.md](asset-format.md)). One knife's first person: 42 to 105 KB more compressed, 137 KB for the Butterfly, only
+  the index for the ten with one inspect. Fetched after the knife is drawn, never for screenshots.
+- [x] The viewer, full and embed: F, the inspect button and `cs3d:inspect` follow the same rule; R in the full viewer and
+  with `input=game`. An older release always plays `lookat01`.
+- Left out: holding F (the game loops the inspect's middle, `WPN_INSPECT_LOOP`), F refused at the start of a swing
+  (`WPN_BLOCK_INSPECT`), and the inspects for just after drawing the knife or a heavy swing (`lookat01_draw`, `_transfix`).
+
+#### Checks
+
+- **Capture unchanged**: the worker's e2e (its 4 combos and the no-seeds combo, hosted release `fff60a27e6dc`) from
+  `main` and this branch: all 13 PNGs byte-identical. `RENDER_REVISION` stays.
+- **Live**, local assets, real key presses, Karambit, Butterfly and Skeleton in the embed (`input=game`) and the full
+  viewer: F seven times within one inspect plays one inspect; R then F starts a new one; R and F alternating ten times
+  a second takes every press; R in the idle or a swing does nothing.
+- An older release (404 on `inspect_choices.json`): always `lookat01`, no error. Capture fetches none of it.
+- Unit tests (`test/knife-idle.test.mjs`): F during an inspect and a swing, R, R then F's blends, quick R and F without a
+  jump, the choice by weight.
+
 ## Phase 6 notes (from phase 5)
 
 - **Measure on the Mac**: cold and warm per combo, and whether Metal compiles the v2 glove's combo 7 faster.

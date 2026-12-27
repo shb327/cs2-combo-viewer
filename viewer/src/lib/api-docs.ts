@@ -80,7 +80,7 @@ export const COMMANDS: DocRow[] = [
   { name: "{ type: 'cs3d:load', target, options? }", description: 'Shows another item. target is one of { inspect }, { def, paint }, { skin }, { sticker }, { charm }, { character }, { pin }, { patch }, { pet }; options as for cs3d:set (an agent with patches: target { character } and options { agent_patches }; a pet: target { pet } and options { pet_color, pet_animation }).' },
   { name: "{ type: 'cs3d:set', options }", description: 'Changes float, seed, view, map, the loadout_* options, sticker_wear, sticker_card, charm_pattern, agent_patches, pet_color, pet_animation, viewmodel_sway, viewmodel_left_hand, viewmodel_fov, viewmodel_offset_*, side, knife_pose or auto_rotate without reloading the page (an agent’s gloves or weapon, and view, redraw the model behind the last frame).' },
   { name: "{ type: 'cs3d:setMap', map }", description: 'Changes the map (an inspect map id, or studio).' },
-  { name: "{ type: 'cs3d:inspect' }", description: 'Plays the weapon’s inspect animation (first person).' },
+  { name: "{ type: 'cs3d:inspect' }", description: 'Plays the weapon’s inspect animation (first person). A knife ignores it while one plays.' },
   { name: "{ type: 'cs3d:inspectGloves' }", description: 'Looks at the gloves: in first person with skin gloves, or on a gloves skin.' },
   { name: "{ type: 'cs3d:resetView' }", description: 'Puts the camera back (and side to front).' },
   { name: "{ type: 'cs3d:screenshot', id? }", description: 'Replies cs3d:screenshot with a PNG data URL.' },
