@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { createApi } from './api.mjs'
 import { ConfigError, readConfig } from './config.mjs'
+import { keepAwake } from './keepawake.mjs'
 import { createLog, fileWriter } from './log.mjs'
 import { createRenderer } from './renderer.mjs'
 import { PortInUseError, serveViewer } from './server.mjs'
@@ -62,7 +63,7 @@ try {
   // The browser is checked at once (its GPU, WebGL2, the release), then closed when there's no work.
   await renderer.start()
   const api = createApi({ apiUrl: config.apiUrl, token: config.token, userAgent: `cs2-combo-worker/${version}` })
-  worker = createWorker({ api, renderer, log, config: { ...config, renderRevision: RENDER_REVISION } })
+  worker = createWorker({ api, renderer, log, config: { ...config, renderRevision: RENDER_REVISION }, keepAwake: () => keepAwake({ log }) })
   if (signals) worker.stop()
   const stats = await worker.run({ once: args.has('--once') })
   log.info('stopped', stats)

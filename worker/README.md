@@ -42,11 +42,29 @@ A job's seed that is null is left out, and the viewer draws its default (0). A v
 | No WebGL2 in the browser | `release` with `gpu_unavailable`, and the worker stops (exit 4) |
 | The browser dies during the shot | One more try in a new browser, then `fail` with `render_failed` |
 | Chrome won't start (3 tries, 10 s apart) | `release` with `shutting_down`, and the worker stops (exit 5) |
+| The Mac slept during the job and cut it off | `release` with `slept`, not counted ([below](#sleep)); the next claim after 10 s |
 | Upload: 409 `inputs_changed`, 404 `job_not_found` | Logged; no report (the combo changed or was claimed again); next claim |
 | Upload: 409 `claim_expired` | Logged; no report (the expired lease already counted) |
 | Upload: 413, 415, 422 | Logged as an error (a bug in the worker); `fail` with `render_failed`, the code in the detail |
 | Network errors and 5xx | Tried again with backoff, while the lease lasts (uploads) |
 | 401 | The worker stops (exit 2): the token was revoked or mistyped |
+
+### Sleep
+
+A try cut off by the Mac's sleep is not the combo's fault: the claim is released as `slept`, which the API doesn't
+count, also when the lease ran out meanwhile. The log says `the Mac slept: released claim, not counted`, with the cause:
+
+- **A sleep during the job**: a tick every second notes the time, and a gap of more than 20 s between two ticks is a
+  sleep. (Node's monotonic clock can't tell: on a Mac it goes on counting during sleep.) A shot that still ends well
+  within its lease is stored as usual. An upload the API refuses (413, 415, 422) counts, slept or not.
+- **A new claim with less than half its lease left**: just after a wake, the clock of an API running in Docker can be
+  minutes behind the Mac's, so a new lease may already be over. The claim is released before anything is drawn, until
+  the clocks agree again. A worker on another machine whose clock is more than 2.5 minutes ahead would draw nothing.
+
+While a job is in hand, and only then, the worker runs `caffeinate -i` (part of macOS), which prevents idle sleep. It
+ends with the job, with the worker (`-w`), or after 5 minutes (`-t`). It can't stop the sleep of a closed lid, the
+Apple menu or a low battery, and it has no effect in a dark wake, when the Mac wakes for a few seconds by itself and
+the worker may claim a job: those tries are released as above.
 
 ### Stopping
 
@@ -155,7 +173,7 @@ service/uninstall.sh    # stop it (the job in hand is released) and remove it; t
 
 `npm test` runs the unit tests and the contract tests against `test/fake-api.mjs`, a stand-in that follows the API's
 README: tokens and 401, 403 for a request with an `Origin` header, the claim and its lease, 204, the PNG checks (413,
-415, 422 `not_png` / `wrong_size` / `bad_pixel_format`), `fail` and `release`, 409 `claim_expired` and
+415, 422 `not_png` / `wrong_size` / `bad_pixel_format`), `fail` and `release` (`slept` too), 409 `claim_expired` and
 `inputs_changed`, 404 `job_not_found`. The browser's life (started again when it dies, given up on when it won't
 start, closed when idle) is tested with `test/fake-chrome.mjs`, and the service's scripts with stand-ins for
 `launchctl`, `lsof` and `security` (nothing is loaded, the keychain isn't read).
