@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { IDLE_MOVE_FIRST_WAIT_LOOPS, IDLE_MOVE_WAIT_LOOPS, KnifeActions, KnifeIdle, inOutQuad, inspectBlend } from '../src/lib/viewer/knife-idle.ts'
+import { IDLE_MOVE_FIRST_WAIT_LOOPS, IDLE_MOVE_WAIT_LOOPS, KnifeActions, KnifeIdle, RELOAD_HOLD, blendPose, inOutQuad, inspectBlend, inspectBlocked, inspectRestart } from '../src/lib/viewer/knife-idle.ts'
 
 /**
  * Stand-in clips: one bone whose x is the clip's `value` and whose y is the time sampled, so a pose shows which clips
@@ -194,7 +194,7 @@ test('F during a swing starts the inspect; a swing cuts an inspect', () => {
   close(x(a.pose(3)), 50, 'the swing at once')
 })
 
-test('R ends the inspect over 0.3 s InOutQuad, the breathing from its start; at other times it does nothing', () => {
+test('R: the inspect plays on for 0.4 s, then back over 0.3 s InOutQuad; at other times it does nothing', () => {
   const a = new KnifeActions('weapon_knife_m9_bayonet', BREATH, sample, always(0))
   a.pose(0.5)
   assert.equal(a.cancelInspect(0.5), false, 'in the idle')
@@ -204,19 +204,55 @@ test('R ends the inspect over 0.3 s InOutQuad, the breathing from its start; at 
   assert.equal(a.playing, 'attack')
   a.pose(3)
   a.inspect(INSPECT, 3)
-  close(x(a.pose(4.5)), 100, 'the inspect alone')
+  a.pose(4.5)
+  assert.equal(RELOAD_HOLD, 0.4)
   assert.equal(a.cancelInspect(4.5), true)
+  assert.equal(a.cancelInspect(4.7), true, 'R again doesn\'t hold it longer')
+  close(x(a.pose(4.89)), 100, 'still the inspect alone')
+  close(y(a.pose(4.89)), 1.89, 'playing on')
+  close(x(a.pose(4.9 + 0.075)), 100 * (1 - inOutQuad(0.25)), 'a quarter of 0.3 s')
   assert.equal(a.playing, null)
-  close(x(a.pose(4.5)), 100, 'no jump')
-  close(x(a.pose(4.5 + 0.075)), 100 * (1 - inOutQuad(0.25)), 'a quarter of 0.3 s')
-  assert.equal(a.cancelInspect(4.6), false, 'already ending')
-  const back = a.pose(4.9)
+  assert.equal(a.cancelInspect(5), false, 'already going back')
+  const back = a.pose(5.3)
   close(x(back), 0, 'the idle')
-  close(y(back), 0.4, 'the breathing from its start at R')
+  close(y(back), 0.4, 'the breathing from its start as the inspect ends')
 })
 
-test('R then F: a new inspect from its start, over 0.65 s within the return and 0.4 s once back in the idle', () => {
-  for (const [wait, blend] of [[0.1, 0.65], [0.5, 0.4]]) {
+test('R just before the inspect\'s end: it ends as it would have', () => {
+  const a = new KnifeActions('weapon_knife_m9_bayonet', BREATH, sample, always(0))
+  a.pose(0)
+  a.inspect(INSPECT, 0)
+  a.pose(3.8)
+  a.cancelInspect(3.8)
+  close(x(a.pose(4.15)), 50, 'halfway back from its own end')
+  close(y(a.pose(4.5)), 0.5, 'the breathing from the clip\'s end')
+  a.inspect(INSPECT, 5)
+  close(x(a.pose(6.5)), 100, 'that R doesn\'t end the next inspect')
+})
+
+test('R then F: within the 0.4 s the inspect starts again over the pose on screen, by the knife\'s graph', () => {
+  for (const [item, blend, offset] of [['weapon_knife_m9_bayonet', 0.3, 0], ['weapon_knife_karambit', 0.2, 0.15], ['weapon_knife_butterfly', 0.2, 0.071], ['weapon_knife_widowmaker', 0.2, 0.1]]) {
+    assert.deepEqual(inspectRestart(item), { blend, offset })
+    const a = new KnifeActions(item, BREATH, sample, always(0))
+    a.inspects = [{ clip: INSPECT, weight: 1 }]
+    a.pose(0)
+    a.inspect(INSPECT, 0)
+    a.pose(1)
+    a.cancelInspect(1)
+    a.pose(1.2)
+    a.inspects = [{ clip: INSPECT2, weight: 1 }]
+    assert.equal(a.inspect(INSPECT, 1.2), true)
+    close(x(a.pose(1.2)), 100, `${item}: no jump`)
+    close(x(a.pose(1.2 + blend / 4)), 100 + 100 * inOutQuad(0.25), `${item}: from the first inspect, never the idle`)
+    close(x(a.pose(1.2 + blend)), 200, `${item}: the new inspect alone, chosen again`)
+    close(y(a.pose(1.2 + blend)), offset + blend, `${item}: from its place in the clip`)
+    close(x(a.pose(2.5)), 200, `${item}: R's return is dropped`)
+    assert.equal(a.inspect(INSPECT, 2.5), false, `${item}: F without R is ignored again`)
+  }
+})
+
+test('R then F later: a new inspect from its start, over 0.65 s within the return and 0.4 s once back in the idle', () => {
+  for (const [wait, blend] of [[0.5, 0.65], [0.8, 0.4]]) {
     const a = new KnifeActions('weapon_knife_m9_bayonet', BREATH, sample, always(0))
     a.pose(0)
     a.inspect(INSPECT, 0)
@@ -228,6 +264,45 @@ test('R then F: a new inspect from its start, over 0.65 s within the return and 
     assert.ok(x(a.pose(f + blend - 0.01)) < 100, `still blending just before ${blend} s`)
     close(x(a.pose(f + blend)), 100, `the inspect alone after ${blend} s`)
     close(y(a.pose(f + blend)), blend, 'from its start')
+  }
+})
+
+test('R then F where the clip doesn\'t allow a restart: the inspect goes on, and R is forgotten', () => {
+  const karambit = clip('lookat01_karambit', 100, 4)
+  const a = new KnifeActions('weapon_knife_karambit', BREATH, sample, always(0))
+  a.pose(0)
+  a.inspect(karambit, 0)
+  a.pose(0.3)
+  a.cancelInspect(0.3)
+  a.pose(0.5)
+  assert.equal(a.inspect(karambit, 0.5), false, 'blocked to 0.567 s')
+  close(y(a.pose(1.5)), 1.5, 'going on')
+  a.cancelInspect(1.5)
+  assert.equal(a.inspect(karambit, 1.6), true, 'allowed after it')
+  close(y(a.pose(2)), 0.55, 'from 0.15 s')
+  assert.deepEqual([0.29, 0.3, 0.66, 0.667].map((t) => inspectBlocked('lookat01_butterfly', t)), [false, true, true, false])
+  assert.equal(inspectBlocked('lookat01_bayonet', 0), false)
+})
+
+test('a swing after R cuts the inspect, and R doesn\'t end the swing', () => {
+  const a = new KnifeActions('weapon_knife_m9_bayonet', BREATH, sample, always(0))
+  a.pose(0)
+  a.inspect(INSPECT, 0)
+  a.pose(1)
+  a.cancelInspect(1)
+  a.play(SWING, 'attack', 1.2)
+  close(x(a.pose(1.9)), 50, 'the swing alone past R\'s 0.4 s')
+  assert.equal(a.playing, 'attack')
+})
+
+test('R and F mashed: the knife stays up near the inspect\'s start, never back to the idle', () => {
+  const a = new KnifeActions('weapon_knife_m9_bayonet', BREATH, sample, always(0))
+  a.pose(0)
+  for (let i = 0; i < 40; i++) {
+    const t = i * 0.12
+    const p = a.pose(t)
+    if (t > 0.6) { close(x(p), 100, `the inspect at ${t}`); assert.ok(y(p) < 0.6, `near its start at ${t}`) }
+    if (i % 2) a.cancelInspect(t); else a.inspect(INSPECT, t)
   }
 })
 
@@ -256,4 +331,22 @@ test('each inspect is one of the knife\'s, at random by their weights; without a
   const equal = [{ clip: INSPECT, weight: 1 }, { clip: INSPECT2, weight: 1 }]
   assert.deepEqual([0, 0.49, 0.5, 0.999].map((r) => pick(r, equal)), [100, 100, 200, 200])
   assert.deepEqual([0, 0.999].map((r) => pick(r, [])), [100, 100])
+})
+
+test('in a blend the left hand goes straight to its place, however the knife it hangs from turns', () => {
+  const half = Math.SQRT1_2
+  // The knife at (10, 0, 0) and (20, 0, 0), turned 0 and 180 degrees about z; the hand's goal in the knife's space.
+  const pose = (wpn, turn, goal) => ({ clip: '', viewmodel: { bones: ['root_motion', 'wpn', 'wpnHand_L', 'wpnHand_R'], parents: [-1, 0, 1, 1], pose: [[[0, 0, 0], [0, 0, 0, 1], 1], [wpn, turn, 1], [goal, [0, 0, 0, 1], 1], [[1, 0, 0], [0, 0, 0, 1], 1]] } })
+  const a = pose([10, 0, 0], [0, 0, 0, 1], [0, 5, -8]), b = pose([20, 0, 0], [0, 0, 1, 0], [0, -5, 0])
+  // In the whole pose's space: from (10, 5, -8) to (20, 5, 0). Halfway the knife is at (15, 0, 0), turned 90 degrees.
+  const mid = blendPose(a, b, 0.5).viewmodel.pose
+  close(mid[1][1][2], half, 'the knife turned halfway')
+  const [gx, gy, gz] = mid[2][0]
+  close(15 - gy, 15, 'x: halfway')
+  close(gx, 5, 'y: straight on, not round with the knife')
+  close(gz, -4, 'z: halfway')
+  assert.deepEqual(mid[3][0], [1, 0, 0], 'the right hand stays on the knife')
+  assert.equal(blendPose(a, b, 0), a)
+  assert.equal(blendPose(a, b, 1), b)
+  assert.deepEqual(a.viewmodel.pose[2][0], [0, 5, -8], 'the poses blended are left as they were')
 })

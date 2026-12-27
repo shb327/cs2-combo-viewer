@@ -36,6 +36,32 @@ const INSPECT_BLEND: Record<string, { idle: number; other: number }> = {
 /** Back to Idle from the inspect (Transition Conduit: 0.3 s, InOutQuad) and from a swing (Global Transitions/Idle: 0.2 s, linear), in every knife graph. */
 export const INSPECT_RETURN = 0.3
 export const ATTACK_RETURN = 0.2
+/**
+ * R during an inspect: how long the inspect plays on before it goes back to Idle. Measured by eye, not
+ * from the game files: no knife graph has a reload, Inspect only ends when the game's code sends `action_idle`.
+ */
+export const RELOAD_HOLD = 0.4
+/**
+ * F while the inspect plays on after R: the inspect starts again over the pose on screen (Inspect's own transition
+ * ForceRestart, Restart on the Butterfly and the Talon: InOutQuad), `offset` seconds into its clip.
+ */
+const INSPECT_RESTART: Record<string, { blend: number; offset: number }> = {
+  default: { blend: 0.3, offset: 0 },
+  weapon_knife_karambit: { blend: 0.2, offset: 0.15 },
+  weapon_knife_butterfly: { blend: 0.2, offset: 0.071 },
+  weapon_knife_widowmaker: { blend: 0.2, offset: 0.1 },
+}
+/** Where an inspect can't be started again: its clip's WPN_BLOCK_INSPECT events, from and to in seconds. The other clips have none. */
+const INSPECT_BLOCKED: Record<string, readonly (readonly [number, number])[]> = {
+  lookat01_karambit: [[0, 0.567]],
+  lookat01_butterfly: [[0.3, 0.667]],
+  lookat02_butterfly: [[0, 1]],
+  lookat03_butterfly: [[0, 0.4], [0.5, 0.833], [0.9, 1.167]],
+  lookat01_talon: [[0.2, 0.567]],
+  lookat02_talon: [[0, 0.333], [0.5, 0.733], [0.867, 1.033], [1.133, 1.3], [1.4, 1.6], [1.7, 1.9], [1.933, 2.1]],
+  lookat01_stiletto: [[1.533, 2.033], [2.667, 3.167]],
+  lookat02_css: [[1.533, 1.8], [1.933, 2.133], [2.567, 2.767]],
+}
 /** A swing cuts in at once (Global Transitions/Attack: 0 s). */
 export const ATTACK_BLEND = 0
 
@@ -46,6 +72,16 @@ export const inOutQuad = (x: number): number => (x < 0.5 ? 2 * x * x : 1 - (-2 *
 export function inspectBlend(item: string, fullyInIdle: boolean): number {
   const b = INSPECT_BLEND[item] ?? INSPECT_BLEND.default
   return fullyInIdle ? b.idle : b.other
+}
+
+/** The inspect started again after R, for a knife (its item name): the blend and where in the clip it starts. */
+export function inspectRestart(item: string): { blend: number; offset: number } {
+  return INSPECT_RESTART[item] ?? INSPECT_RESTART.default
+}
+
+/** Whether an inspect `time` seconds into its clip can't be started again. */
+export function inspectBlocked(clip: string, time: number): boolean {
+  return (INSPECT_BLOCKED[clip] ?? []).some(([from, to]) => time >= from && time < to)
 }
 
 const qa = new THREE.Quaternion(), qb = new THREE.Quaternion()
@@ -66,11 +102,41 @@ function blendBones(a: BonePose, b: BonePose, w: number): BonePose {
   }
 }
 
-/** The pose `w` of the way from `a` to `b` (0: a, 1: b): per bone, the translation lerped and the rotation slerped. */
+/** Where the left hand goes: a bone of the weapon's, which the hand IK reaches for (firstperson.ts, handIK). */
+const LEFT_HAND_GOAL = 'wpnHand_L'
+const boneMatrix = (p: BonePose, i: number): THREE.Matrix4 => {
+  const [t, r, s] = p.pose[i]
+  return new THREE.Matrix4().compose(new THREE.Vector3().fromArray(t), new THREE.Quaternion().fromArray(r), new THREE.Vector3(s, s, s))
+}
+/** A bone's place in the whole pose's space (null: no such bone). */
+function placeOf(p: BonePose, bone: string): THREE.Vector3 | null {
+  let i = p.bones.indexOf(bone)
+  if (i < 0) return null
+  const at = new THREE.Vector3().fromArray(p.pose[i][0])
+  while ((i = p.parents[i]) >= 0) at.applyMatrix4(boneMatrix(p, i))
+  return at
+}
+
+/**
+ * In a blend, the left hand's goal goes straight from its place in `a` to its place in `b`. It hangs from the weapon, so
+ * blended like the other bones it would swing round with a turning knife, taking the arm across the right hand. (The
+ * right hand's goal has to turn with the knife: that hand holds it.)
+ */
+function straightenLeftHand(a: BonePose, b: BonePose, w: number, out: BonePose): void {
+  const from = placeOf(a, LEFT_HAND_GOAL), to = placeOf(b, LEFT_HAND_GOAL)
+  if (!from || !to) return
+  const i = out.bones.indexOf(LEFT_HAND_GOAL), at = from.lerp(to, w), above: THREE.Matrix4[] = []
+  for (let j = out.parents[i]; j >= 0; j = out.parents[j]) above.unshift(boneMatrix(out, j))
+  for (const m of above) at.applyMatrix4(m.invert())
+  out.pose[i] = [at.toArray(), out.pose[i][1], out.pose[i][2]]
+}
+
+/** The pose `w` of the way from `a` to `b` (0: a, 1: b): per bone, the translation lerped and the rotation slerped; the left hand's way is straight. */
 export function blendPose(a: ViewmodelPose, b: ViewmodelPose, w: number): ViewmodelPose {
   if (w <= 0) return a
   if (w >= 1) return b
   const out: ViewmodelPose = { clip: b.clip, viewmodel: blendBones(a.viewmodel, b.viewmodel, w) }
+  straightenLeftHand(a.viewmodel, b.viewmodel, w, out.viewmodel)
   if (a.weapon && b.weapon && a.weapon.skeleton === b.weapon.skeleton) out.weapon = { ...blendBones(a.weapon, b.weapon, w), skeleton: b.weapon.skeleton }
   else if (w < 0.5 ? a.weapon : b.weapon) out.weapon = w < 0.5 ? a.weapon : b.weapon
   return out
@@ -195,6 +261,8 @@ export class KnifeActions {
   inspects: InspectChoice[] = []
   private action: { clip: InspectClip; kind: 'inspect' | 'attack'; start: number } | null = null
   private blend: { from: Source; start: number; duration: number; ease: (x: number) => number } | null = null
+  /** When the inspect playing goes back to the idle after R, or null without an R. */
+  private leave: number | null = null
 
   private readonly item: string
   private readonly sample: Sample
@@ -231,6 +299,8 @@ export class KnifeActions {
    * @param cut no blend in (what was on screen wasn't this knife's own animation)
    */
   play(clip: InspectClip, kind: 'inspect' | 'attack', t: number, cut = false): void {
+    this.settle(t)
+    this.leave = null
     const fullyInIdle = !this.action && !this.blend
     const duration = cut || kind === 'attack' ? ATTACK_BLEND : inspectBlend(this.item, fullyInIdle)
     this.blend = duration > 0 ? { from: this.source(), start: t, duration, ease: linear } : null
@@ -239,13 +309,24 @@ export class KnifeActions {
 
   /**
    * The inspect key (F) at `t`: one of the knife's inspects at random by their weights (`only` while there are none to
-   * choose from). Ignored while an inspect plays, to its end, as in the game.
+   * choose from). Ignored while an inspect plays, to its end, as in the game; but after R, while it still plays on, the
+   * inspect stays: started again over the pose on screen, or going on where its clip doesn't allow that.
    * @param cut as in `play`
    * @returns whether an inspect started
    */
   inspect(only: InspectClip, t: number, cut = false): boolean {
-    if (this.playing === 'inspect') return false
-    this.play(this.choose(only), 'inspect', t, cut)
+    this.settle(t)
+    const action = this.action
+    if (action?.kind !== 'inspect') {
+      this.play(this.choose(only), 'inspect', t, cut)
+      return true
+    }
+    if (this.leave === null) return false
+    this.leave = null
+    if (inspectBlocked(action.clip.clip, t - action.start)) return false
+    const { blend, offset } = inspectRestart(this.item)
+    this.blend = { from: this.source(), start: t, duration: blend, ease: inOutQuad }
+    this.action = { clip: this.choose(only), kind: 'inspect', start: t - offset }
     return true
   }
 
@@ -259,31 +340,44 @@ export class KnifeActions {
   }
 
   /**
-   * The reload key (R) at `t`: a knife has no reload, but it ends the inspect playing, back to the idle with the
-   * inspect's usual blend, and the next F starts a new one. Nothing at any other time.
+   * The reload key (R) at `t`: a knife has no reload, but the inspect playing ends: it plays on for RELOAD_HOLD, then
+   * goes back to the idle with the inspect's usual blend. Pressed again meanwhile, it changes nothing. Nothing at any
+   * other time.
    * @returns whether there was an inspect to end
    */
   cancelInspect(t: number): boolean {
+    this.settle(t)
     if (this.playing !== 'inspect') return false
-    this.blend = { from: this.source(), start: t, duration: INSPECT_RETURN, ease: inOutQuad }
-    this.action = null
-    this.idle.restart(t)
+    this.leave ??= t + RELOAD_HOLD
     return true
+  }
+
+  /** The inspect R ended goes back to the idle once its time has come (unless its clip was over before that). */
+  private settle(t: number): void {
+    const action = this.action, leave = this.leave
+    if (!action || leave === null || t < leave || leave >= action.start + action.clip.duration) return
+    this.blend = { from: this.source(), start: leave, duration: INSPECT_RETURN, ease: inOutQuad }
+    this.action = null
+    this.leave = null
+    this.idle.restart(leave)
   }
 
   /** Drops the inspect or swing playing and any blend; the idle goes on as it was. */
   stop(): void {
     this.action = null
+    this.leave = null
     this.blend = null
   }
 
   /** The pose at `t` (not before the last one asked for). */
   pose(t: number): ViewmodelPose {
+    this.settle(t)
     const action = this.action
     if (action && t >= action.start + action.clip.duration) {
       const end = action.start + action.clip.duration
       const last = this.sample(action.clip, action.clip.duration)
       this.action = null
+      this.leave = null
       this.idle.restart(end)
       const inspect = action.kind === 'inspect'
       this.blend = { from: () => last, start: end, duration: inspect ? INSPECT_RETURN : ATTACK_RETURN, ease: inspect ? inOutQuad : linear }

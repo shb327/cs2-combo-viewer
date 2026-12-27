@@ -519,7 +519,7 @@ export class SkinViewer {
     this.inspectStart = performance.now()
   }
 
-  /** Ends the knife's inspect, back to its idle (R in the game). Nothing if none is playing. */
+  /** Ends the knife's inspect after a moment, back to its idle (R in the game). Nothing if none is playing. */
   cancelInspect(): void {
     this.knife?.actions.cancelInspect(this.frameTime / 1000)
   }
@@ -547,7 +547,11 @@ export class SkinViewer {
   private playKnife(clip: InspectClip, kind: 'inspect' | 'attack'): boolean {
     const knife = this.knife, rig = this.fpRig
     if (!knife || !rig || this.stillTime !== null) return false
-    if (kind === 'inspect' && knife.actions.playing === 'inspect') return true
+    /** An inspect during an inspect: its own rule (ignored, or started again after R); nothing else changes. */
+    if (kind === 'inspect' && knife.actions.playing === 'inspect') {
+      knife.actions.inspect(clip, this.frameTime / 1000)
+      return true
+    }
     /** Over the look at the gloves: no blend from it (the knife comes back into the hand at once, as before). */
     const cut = this.inspectStart !== null
     this.inspectStart = null
