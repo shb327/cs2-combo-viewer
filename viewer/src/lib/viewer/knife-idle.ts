@@ -102,11 +102,41 @@ function blendBones(a: BonePose, b: BonePose, w: number): BonePose {
   }
 }
 
-/** The pose `w` of the way from `a` to `b` (0: a, 1: b): per bone, the translation lerped and the rotation slerped. */
+/** Where the left hand goes: a bone of the weapon's, which the hand IK reaches for (firstperson.ts, handIK). */
+const LEFT_HAND_GOAL = 'wpnHand_L'
+const boneMatrix = (p: BonePose, i: number): THREE.Matrix4 => {
+  const [t, r, s] = p.pose[i]
+  return new THREE.Matrix4().compose(new THREE.Vector3().fromArray(t), new THREE.Quaternion().fromArray(r), new THREE.Vector3(s, s, s))
+}
+/** A bone's place in the whole pose's space (null: no such bone). */
+function placeOf(p: BonePose, bone: string): THREE.Vector3 | null {
+  let i = p.bones.indexOf(bone)
+  if (i < 0) return null
+  const at = new THREE.Vector3().fromArray(p.pose[i][0])
+  while ((i = p.parents[i]) >= 0) at.applyMatrix4(boneMatrix(p, i))
+  return at
+}
+
+/**
+ * In a blend, the left hand's goal goes straight from its place in `a` to its place in `b`. It hangs from the weapon, so
+ * blended like the other bones it would swing round with a turning knife, taking the arm across the right hand. (The
+ * right hand's goal has to turn with the knife: that hand holds it.)
+ */
+function straightenLeftHand(a: BonePose, b: BonePose, w: number, out: BonePose): void {
+  const from = placeOf(a, LEFT_HAND_GOAL), to = placeOf(b, LEFT_HAND_GOAL)
+  if (!from || !to) return
+  const i = out.bones.indexOf(LEFT_HAND_GOAL), at = from.lerp(to, w), above: THREE.Matrix4[] = []
+  for (let j = out.parents[i]; j >= 0; j = out.parents[j]) above.unshift(boneMatrix(out, j))
+  for (const m of above) at.applyMatrix4(m.invert())
+  out.pose[i] = [at.toArray(), out.pose[i][1], out.pose[i][2]]
+}
+
+/** The pose `w` of the way from `a` to `b` (0: a, 1: b): per bone, the translation lerped and the rotation slerped; the left hand's way is straight. */
 export function blendPose(a: ViewmodelPose, b: ViewmodelPose, w: number): ViewmodelPose {
   if (w <= 0) return a
   if (w >= 1) return b
   const out: ViewmodelPose = { clip: b.clip, viewmodel: blendBones(a.viewmodel, b.viewmodel, w) }
+  straightenLeftHand(a.viewmodel, b.viewmodel, w, out.viewmodel)
   if (a.weapon && b.weapon && a.weapon.skeleton === b.weapon.skeleton) out.weapon = { ...blendBones(a.weapon, b.weapon, w), skeleton: b.weapon.skeleton }
   else if (w < 0.5 ? a.weapon : b.weapon) out.weapon = w < 0.5 ? a.weapon : b.weapon
   return out

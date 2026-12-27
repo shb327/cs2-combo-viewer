@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { IDLE_MOVE_FIRST_WAIT_LOOPS, IDLE_MOVE_WAIT_LOOPS, KnifeActions, KnifeIdle, RELOAD_HOLD, inOutQuad, inspectBlend, inspectBlocked, inspectRestart } from '../src/lib/viewer/knife-idle.ts'
+import { IDLE_MOVE_FIRST_WAIT_LOOPS, IDLE_MOVE_WAIT_LOOPS, KnifeActions, KnifeIdle, RELOAD_HOLD, blendPose, inOutQuad, inspectBlend, inspectBlocked, inspectRestart } from '../src/lib/viewer/knife-idle.ts'
 
 /**
  * Stand-in clips: one bone whose x is the clip's `value` and whose y is the time sampled, so a pose shows which clips
@@ -331,4 +331,22 @@ test('each inspect is one of the knife\'s, at random by their weights; without a
   const equal = [{ clip: INSPECT, weight: 1 }, { clip: INSPECT2, weight: 1 }]
   assert.deepEqual([0, 0.49, 0.5, 0.999].map((r) => pick(r, equal)), [100, 100, 200, 200])
   assert.deepEqual([0, 0.999].map((r) => pick(r, [])), [100, 100])
+})
+
+test('in a blend the left hand goes straight to its place, however the knife it hangs from turns', () => {
+  const half = Math.SQRT1_2
+  // The knife at (10, 0, 0) and (20, 0, 0), turned 0 and 180 degrees about z; the hand's goal in the knife's space.
+  const pose = (wpn, turn, goal) => ({ clip: '', viewmodel: { bones: ['root_motion', 'wpn', 'wpnHand_L', 'wpnHand_R'], parents: [-1, 0, 1, 1], pose: [[[0, 0, 0], [0, 0, 0, 1], 1], [wpn, turn, 1], [goal, [0, 0, 0, 1], 1], [[1, 0, 0], [0, 0, 0, 1], 1]] } })
+  const a = pose([10, 0, 0], [0, 0, 0, 1], [0, 5, -8]), b = pose([20, 0, 0], [0, 0, 1, 0], [0, -5, 0])
+  // In the whole pose's space: from (10, 5, -8) to (20, 5, 0). Halfway the knife is at (15, 0, 0), turned 90 degrees.
+  const mid = blendPose(a, b, 0.5).viewmodel.pose
+  close(mid[1][1][2], half, 'the knife turned halfway')
+  const [gx, gy, gz] = mid[2][0]
+  close(15 - gy, 15, 'x: halfway')
+  close(gx, 5, 'y: straight on, not round with the knife')
+  close(gz, -4, 'z: halfway')
+  assert.deepEqual(mid[3][0], [1, 0, 0], 'the right hand stays on the knife')
+  assert.equal(blendPose(a, b, 0), a)
+  assert.equal(blendPose(a, b, 1), b)
+  assert.deepEqual(a.viewmodel.pose[2][0], [0, 5, -8], 'the poses blended are left as they were')
 })

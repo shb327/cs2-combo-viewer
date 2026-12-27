@@ -1358,6 +1358,11 @@ the idle at once, so R and F pressed quickly over and over hung near the idle.
   the Stiletto's `lookat01` and the Classic's `lookat02`. So the Karambit spins on and the Butterfly flips on.
 - F later, on the way back or in the idle: a new inspect, with the blends of the idle moves' table.
 
+- **The left hand in blends**: its goal (`wpnHand_L`) hangs from the weapon, so blended bone by bone it swung round with
+  a turning knife and took the left arm across the right hand, most on the Karambit's way back to the idle. In a blend
+  it now goes straight from place to place (`straightenLeftHand`): the arm comes back up from the bottom left. The
+  clips' own poses are as they were.
+
 | Restart | Shared graph | Karambit | Butterfly | Talon |
 | --- | --- | --- | --- | --- |
 | Blend, InOutQuad | 0.3 s | 0.2 s | 0.2 s | 0.2 s |
