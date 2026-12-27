@@ -1,5 +1,6 @@
 // A stand-in for Combo Skin's worker routes, following its api/README.md ("Screenshots") and spec 015: tokens, the
-// claim and its 5-minute lease, 204 with nothing due, uploads with the PNG checks, failures, releases, and the
+// claim and its 5-minute lease, 204 with nothing due, uploads with the PNG checks, failures, releases (`slept`, also
+// for a lease that ran out), and the
 // refusals (401, 403 with an Origin header, 404 job_not_found, 409 claim_expired / inputs_changed, 413, 415, 422).
 import { randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
@@ -59,6 +60,7 @@ export async function startFakeApi({ now = Date.now } = {}) {
     for (const c of combos.values()) {
       if (c.claim?.open && now() >= c.claim.expires) {
         c.claim.open = false
+        c.claim.counted = true
         c.attempts++
         c.notBefore = c.claim.expires + (c.attempts === 1 ? 60_000 : 600_000)
         events.push({ type: 'lease_expired', combo: c.job.combo_id, job: c.claim.job_id })
@@ -142,10 +144,15 @@ export async function startFakeApi({ now = Date.now } = {}) {
       const body = await readBody(req, 64 * 1024)
       let data
       try { data = JSON.parse(body?.toString('utf8') ?? '') } catch { return send(res, 422, { detail: [{ loc: ['body'], type: 'json_invalid' }] }) }
-      const reasons = action === 'fail' ? ['render_failed', 'asset_missing', 'timeout'] : ['shutting_down', 'gpu_unavailable']
+      const reasons = action === 'fail' ? ['render_failed', 'asset_missing', 'timeout'] : ['shutting_down', 'gpu_unavailable', 'slept']
       if (!reasons.includes(data?.reason)) return send(res, 422, { detail: [{ loc: ['body', 'reason'], type: 'enum' }] })
       if (action === 'fail' && (typeof data.detail !== 'string' || data.detail.length > 300)) return send(res, 422, { detail: [{ loc: ['body', 'detail'], type: 'string_too_long' }] })
-      const found = findClaim(jobId, token)
+      let found = findClaim(jobId, token)
+      if (data.reason === 'slept' && found.error?.[1] === 'claim_expired') {
+        // Accepted for the worker's own expired claim: the attempt its lease was counted as is taken back, once.
+        const c = [...combos.values()].find((x) => x.claim?.job_id === jobId)
+        if (c.claim.counted) { c.claim.counted = false; c.attempts--; c.notBefore = 0; found = { combo: c } }
+      }
       if (found.error) return detail(res, ...found.error)
       const c = found.combo
       c.claim.open = false

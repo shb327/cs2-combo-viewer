@@ -16,7 +16,7 @@ export class ApiError extends Error {
 export class NetworkError extends Error {}
 
 export const FAIL_REASONS = ['render_failed', 'asset_missing', 'timeout']
-export const RELEASE_REASONS = ['shutting_down', 'gpu_unavailable']
+export const RELEASE_REASONS = ['shutting_down', 'gpu_unavailable', 'slept']
 
 /**
  * @param {{ apiUrl: string, token: () => string, userAgent?: string, fetch?: typeof fetch }} opts
