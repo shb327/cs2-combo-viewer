@@ -168,6 +168,7 @@ export function Sidebar({ lighting, lightingPreset, onLighting, viewmodel, onVie
             agentName={agentName}
             defaultAgentName={defaultAgentName}
             glovesName={glovesName}
+            weapon={item.id.split('|')[0]}
             viewmodel={viewmodel}
             onViewmodel={onViewmodel}
             onChooseAgent={() => onOpenPicker({ kind: 'agent' })}

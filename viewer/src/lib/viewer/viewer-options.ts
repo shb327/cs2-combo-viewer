@@ -144,6 +144,33 @@ export const DEFAULT_VIEWMODEL: Viewmodel = {
   fov: 54, offsetX: 0.75, offsetY: -1, offsetZ: 2, leftHanded: false, sway: true, gloveFloat: 0.15, gloveSeed: null,
 }
 
+/** Where the hands sit in the view: viewmodel_fov and viewmodel_offset_x / _y / _z. */
+export type ViewmodelFraming = Pick<Viewmodel, 'fov' | 'offsetX' | 'offsetY' | 'offsetZ'>
+
+/**
+ * The knives with a default framing of their own (by item name). The game's clips for these three hold the hands 3 to 4
+ * inches closer to the eye than the other knives' (idle1, and the start and end of every inspect and swing), so the
+ * closer defaults above cut them at the screen's edges. In-game settings, so the pose stays the game's.
+ */
+const CLOSE_KNIFE_FRAMING: ViewmodelFraming = { fov: 68, offsetX: 2.5, offsetY: 0, offsetZ: 0 }
+const KNIFE_FRAMING: Record<string, ViewmodelFraming> = {
+  weapon_knife_push: CLOSE_KNIFE_FRAMING,
+  weapon_knife_survival_bowie: CLOSE_KNIFE_FRAMING,
+  weapon_knife_falchion: CLOSE_KNIFE_FRAMING,
+}
+
+/**
+ * The framing a viewmodel gives a weapon (its item name): the weapon's own default while the viewmodel's framing is
+ * the default one, else the viewmodel's: a framing somebody chose holds for every weapon, as in the game.
+ */
+export function framingFor(vm: ViewmodelFraming, weapon: string | undefined): ViewmodelFraming {
+  const d = DEFAULT_VIEWMODEL
+  const chosen = vm.fov !== d.fov || vm.offsetX !== d.offsetX || vm.offsetY !== d.offsetY || vm.offsetZ !== d.offsetZ
+  const own = weapon !== undefined && !chosen ? KNIFE_FRAMING[weapon] : undefined
+  const { fov, offsetX, offsetY, offsetZ } = own ?? vm
+  return { fov, offsetX, offsetY, offsetZ }
+}
+
 /**
  * The camera's vertical angle for a viewmodel_fov, taken as the horizontal angle on a 4:3 screen (Source's convention,
  * kept on wider screens: they show more at the sides). Read as the 16:9 horizontal angle, the hands needed offsets past
