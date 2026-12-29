@@ -25,7 +25,7 @@ import { loadAgent, poseAgent, setAgentGloves, setAgentWeapon, type AgentRig } f
 import { isGlove, ModelLoader, setGloveSeed, setWeaponSeed, weaponSeedRolls, type LoadSink } from '@/lib/viewer/model-loader'
 import { WeaponAttachments } from '@/lib/viewer/weapon-attachments'
 import { AdaptiveResolution } from '@/lib/viewer/adaptive-resolution'
-import { DEFAULT_LIGHTING, DEFAULT_MAP_LIGHTING, DEFAULT_RENDER_QUALITY, DEFAULT_VIEWMODEL, STUDIO_ENVIRONMENT, type CharmOptions, type LightSource, type Lighting, type MapLighting, type RenderQuality, type SkinViewerOptions, type StickerOptions, type Viewmodel, viewmodelVerticalFov } from '@/lib/viewer/viewer-options'
+import { DEFAULT_LIGHTING, DEFAULT_MAP_LIGHTING, DEFAULT_RENDER_QUALITY, DEFAULT_VIEWMODEL, STUDIO_ENVIRONMENT, type CharmOptions, type LightSource, type Lighting, type MapLighting, type RenderQuality, type SkinViewerOptions, type StickerOptions, type Viewmodel, type ViewmodelFraming, framingFor, viewmodelVerticalFov } from '@/lib/viewer/viewer-options'
 import { cropToContent } from '@/lib/canvas'
 import { AttachmentEditor, type EditorEvents } from '@/lib/viewer/attachment-editor'
 import { drawSides } from '@/lib/viewer/item-sides'
@@ -717,21 +717,26 @@ export class SkinViewer {
 
   /** Changes the first-person viewmodel; anything left out keeps its value. */
   setViewmodel(changes: Partial<Viewmodel>): void {
-    const before = this.viewmodel
+    const before = this.viewmodel, fov = this.framing.fov
     this.viewmodel = { ...before, ...changes }
     if (this.agentGlove && (before.gloveFloat !== this.viewmodel.gloveFloat || before.gloveSeed !== this.viewmodel.gloveSeed)) {
       setAgentGloves(this.loaded.finishes, this.agentGlove, this.viewmodel)
     }
     if (!this.firstPerson) return
-    if (before.fov !== this.viewmodel.fov) this.resize()
+    if (fov !== this.framing.fov) this.resize()
     if (before.gloveFloat !== this.viewmodel.gloveFloat) this.setFloat(this.weaponFloat)
     if (before.gloveSeed !== this.viewmodel.gloveSeed) this.setSeed(this.weaponSeed)
     this.updateViewmodel(performance.now() / 1000)
   }
 
+  /** The viewmodel's framing for the weapon held (some knives have their own default). */
+  private get framing(): ViewmodelFraming {
+    return framingFor(this.viewmodel, this.item?.id.split('|')[0])
+  }
+
   /** Places the first-person holder (see `placeViewmodel`). @param t time in seconds */
   private updateViewmodel(t: number): void {
-    placeViewmodel(this.holder, this.viewmodel, t, this.pointer, this.opts.pointerLean !== false)
+    placeViewmodel(this.holder, { ...this.viewmodel, ...this.framing }, t, this.pointer, this.opts.pointerLean !== false)
   }
 
   setSeed(seed: number): void {
@@ -1435,7 +1440,7 @@ export class SkinViewer {
     const w = this.container.clientWidth || 1, h = this.container.clientHeight || 1
     this.camera.aspect = w / h
     /** First person: viewmodel_fov as the game reads it (see viewmodelVerticalFov), widened on screens narrower than 16:9. */
-    this.camera.fov = this.firstPerson ? viewmodelVerticalFov(this.viewmodel.fov, this.camera.aspect) : 35
+    this.camera.fov = this.firstPerson ? viewmodelVerticalFov(this.framing.fov, this.camera.aspect) : 35
     this.camera.updateProjectionMatrix()
     if (!this.firstPerson) this.fixed.fitFov()
     this.renderer.setSize(w, h)

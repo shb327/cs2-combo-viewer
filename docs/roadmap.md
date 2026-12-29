@@ -1378,6 +1378,41 @@ the idle at once, so R and F pressed quickly over and over hung near the idle.
 - Unit tests (`test/knife-idle.test.mjs`): the 0.4 s and the return, R near the clip's end, each knife's restart, the
   clips' blocked parts, a swing after R, R and F mashed.
 
+## Three knives closer to the eye (branch `knife-idle-pose`)
+
+Status: **built, not released**. No new clips, no asset release. The Shadow Daggers, the Bowie and the Falchion filled
+the view in first person: hands bigger than on the other knives, cut at the edges, little of the wrists.
+
+**Not a wrong pose.** The clips the viewer plays are the game's. Their graphs are the shared knife graph, node for node
+but for `IdleBreaker/idle2`, which has no clip (they have no idle move), and `idle1` itself holds the hands closer.
+Hands at `idle1`'s first frame, inches from the eye (forward, left, up):
+
+| Knife | Right hand | Left hand |
+| --- | --- | --- |
+| M9 (the others are the same or within 0.2, but the next four) | 16.5, -5.6, -6.2 | 22.1, 8.9, -8.3 |
+| Karambit, Talon | 16.3, -4.2, -5.1 | 20.1, 10.3, -6.3 |
+| Bowie | 13.8, -6.9, -5.9 | 22.1, 8.9, -8.3 |
+| Falchion | 13.9, -5.2, -6.5 | 14.8, 10.8, -7.2 |
+| Shadow Daggers | 12.1, -4.9, -8.0 | 14.8, 11.4, -5.7 |
+
+All 45 first-person clips of the three end in that pose, the idles have no root motion, and neither the graphs nor
+`weapons.vdata` has an offset per knife. The cause is the viewer's default framing (FOV 54, offsets 0.75 / -1 / 2): it
+brings the hands closer, which suits the other knives and is too much for these.
+
+- [x] These three have their own default framing (`framingFor`, `viewer-options.ts`): **FOV 68, offsets 2.5 / 0 / 0**,
+  within the game's settings. The same for the idle, inspects and swings, so they line up as before.
+- [x] A framing somebody chose (the panel, the embed's `viewmodel_fov` / `viewmodel_offset_*`) holds for every knife. One
+  equal to the common default counts as not chosen. The panel's sliders show the framing in use.
+
+#### Checks
+
+- All 20 knives through `/combo?capture=1` at 1600x900, before and after: the three change, **17 byte-identical**.
+- The three live: inspect, light and heavy swing, back to the idle; switching to the M9 and back; a phone held upright.
+  In the full viewer: the sliders, left hand, reset.
+- The worker's e2e passes. Its combos have none of the three knives.
+- **Screenshots**: only combos with the three knives need redrawing, so `RENDER_REVISION` stays.
+- Unit tests: `test/viewmodel-framing.test.mjs`.
+
 ## Phase 6 notes (from phase 5)
 
 - **Measure on the Mac**: cold and warm per combo, and whether Metal compiles the v2 glove's combo 7 faster.
