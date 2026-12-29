@@ -153,9 +153,11 @@ export type ViewmodelFraming = Pick<Viewmodel, 'fov' | 'offsetX' | 'offsetY' | '
  * closer defaults above cut them at the screen's edges. In-game settings, so the pose stays the game's.
  */
 const CLOSE_KNIFE_FRAMING: ViewmodelFraming = { fov: 68, offsetX: 2.5, offsetY: 0, offsetZ: 0 }
+/** The Bowie's left hand sits further right than on the other knives: moved left, its forearm leaves the view. */
+const BOWIE_FRAMING: ViewmodelFraming = { fov: 64, offsetX: -2, offsetY: 0, offsetZ: 0 }
 const KNIFE_FRAMING: Record<string, ViewmodelFraming> = {
   weapon_knife_push: CLOSE_KNIFE_FRAMING,
-  weapon_knife_survival_bowie: CLOSE_KNIFE_FRAMING,
+  weapon_knife_survival_bowie: BOWIE_FRAMING,
   weapon_knife_falchion: CLOSE_KNIFE_FRAMING,
 }
 

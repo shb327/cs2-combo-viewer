@@ -1403,6 +1403,9 @@ brings the hands closer, which suits the other knives and is too much for these.
   within the game's settings. The same for the idle, inspects and swings, so they line up as before.
 - [x] A framing somebody chose (the panel, the embed's `viewmodel_fov` / `viewmodel_offset_*`) holds for every knife. One
   equal to the common default counts as not chosen. The panel's sliders show the framing in use.
+- [x] The Bowie then showed its left arm up to the elbow: its left hand sits further right than on the other knives, so
+  the forearm crosses the view from the left edge. Its own framing, **FOV 64, offsets -2 / 0 / 0**, moves both hands
+  left and the forearm mostly out of view; picked by eye from renders of six framings next to the M9.
 
 #### Checks
 
