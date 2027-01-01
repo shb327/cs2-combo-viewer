@@ -328,6 +328,8 @@ The hosted viewer sends (`viewer/public/_headers`, Cloudflare Pages' format; `vi
   http://127.0.0.1:*`: other sites can't put the viewer in their pages. The same policy limits what the viewer itself
   loads: scripts from its own origin only (`'wasm-unsafe-eval'` for three.js' mesh decoder, no `eval`), data from
   itself and `https://assets.combo.skin`, no plugins, no forms.
+- `Strict-Transport-Security: max-age=31536000`: browsers keep to HTTPS for this address. They ignore it over plain
+  HTTP, so local addresses are unaffected.
 - `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, a `Permissions-Policy` that
   turns off camera, microphone, location, USB and payment.
 - `Cache-Control: public, max-age=31536000, immutable` on `/assets/*` (the build's hashed scripts and styles). A file
